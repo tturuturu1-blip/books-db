@@ -532,7 +532,11 @@ async function saveBook() {
 
     try {
         await saveBookRecord(record);
+        if (existing && existing.title !== title && typeof propagateBookRename === 'function') {
+            await propagateBookRename(record.id, existing.title, title);
+        }
         await syncLibraryFromDb();
+        await syncCalendarFromDb();
         invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
         await renderLibrary();
         closeBookModal();

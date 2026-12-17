@@ -9,6 +9,12 @@ let moveContext = { sourceDate: null, title: null };
 const MONTH_NAMES_RU = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 const WEEKDAYS_RU = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
+// Возвращает id книги из записи календаря (поддерживает старый строковый формат).
+function calendarEntryBookId(e) {
+    if (!e) return '';
+    return typeof e === 'string' ? e : (e.bookId || '');
+}
+
 async function renderCalendar() {
     const grid = document.getElementById('calendar-grid');
     grid.innerHTML = '';
@@ -41,14 +47,15 @@ async function renderCalendar() {
         numEl.className = 'calendar-day-number'; numEl.textContent = day;
         dayEl.appendChild(numEl);
 
-        const titles = state.calendar[dateStr] || [];
-        if (titles.length > 0) {
+        const entries = state.calendar[dateStr] || [];
+        if (entries.length > 0) {
             const booksDiv = document.createElement('div');
             booksDiv.className = 'calendar-day-books';
-            titles.forEach(title => {
-                const found = findBookByTitleLocal(title);
+            entries.forEach(entry => {
+                const found = resolveCalendarEntry(entry);
                 if (!found) return;
                 const b = found.book;
+                const title = b.title || '';
                 if (b.cover) {
                     const img = document.createElement('img');
                     img.src = b.cover; img.className = 'calendar-mini-cover'; img.alt = ''; img.loading = 'lazy'; img.title = title;
@@ -94,17 +101,18 @@ async function showCalendarEntriesView() {
 
     const list = document.getElementById('calendar-entries-list');
     list.innerHTML = '';
-    const titles = state.calendar[selectedCalendarDateStr] || [];
+    const entries = state.calendar[selectedCalendarDateStr] || [];
     
-    if (titles.length === 0) {
+    if (entries.length === 0) {
         list.innerHTML = '<p class="text-center" style="color:#666; font-size:14px; padding:20px 0;">Нет записей на этот день.</p>';
         return;
     }
 
-    titles.forEach(title => {
-        const found = findBookByTitleLocal(title);
+    entries.forEach(entry => {
+        const found = resolveCalendarEntry(entry);
         if (!found) return;
         const b = found.book;
+        const title = b.title || '';
 
         let coverHtml;
         if (b.cover) {
@@ -175,13 +183,13 @@ async function handleCalendarEntryAction(action, bookId) {
     } else if (action === 'progress') {
         openProgressModal(bookId);
     } else if (action === 'move') {
-        calendarEntryMove(book.title);
+        calendarEntryMove(book.id);
     } else if (action === 'delete') {
-        await calendarEntryDelete(book.title);
+        await calendarEntryDelete(book.id);
     } else if (action === 'impression') {
-        openCalendarImpressionModal(book.title);
+        openCalendarImpressionModal(book.id);
     } else if (action === 'quote') {
-        openCalendarQuoteModal(book.title);
+        openCalendarQuoteModal(book.id);
     }
 }
 
@@ -210,7 +218,7 @@ function showCalendarAddBookView() {
             opt.onclick = (ev) => {
                 ev.stopPropagation();
                 document.getElementById('cal-selected-text').textContent = book.title;
-                document.getElementById('cal-selected-value').value = book.title;
+                document.getElementById('cal-selected-value').value = book.id;
                 document.getElementById('calendar-book-select').classList.remove('open');
             };
             optionsContainer.appendChild(opt);
@@ -231,13 +239,15 @@ function showCalendarAddBookView() {
 }
 
 async function saveCalendarPlan() {
-    const title = document.getElementById('cal-selected-value').value;
-    if (!title || title === 'Нет доступных книг в библиотеке') { showCalendarEntriesView(); return; }
-    const current = state.calendar[selectedCalendarDateStr] || [];
-    if (!current.includes(title)) {
-        current.push(title);
+    const bookId = document.getElementById('cal-selected-value').value;
+    if (!bookId || bookId === 'Нет доступных книг в библиотеке') { showCalendarEntriesView(); return; }
+    const found = findBookByIdLocal(bookId);
+    if (!found) { showCalendarEntriesView(); return; }
+    const current = [...(state.calendar[selectedCalendarDateStr] || [])];
+    if (!current.some(e => calendarEntryBookId(e) === bookId)) {
+        current.push({ bookId: found.book.id, bookTitle: found.book.title });
         try {
-            await setCalendarTitles(selectedCalendarDateStr, current);
+            await setCalendarEntries(selectedCalendarDateStr, current);
             await syncCalendarFromDb();
             await renderCalendar();
             if (typeof syncAll === 'function') syncAll();
@@ -285,8 +295,10 @@ async function saveProgress() {
     }
 }
 
-function openCalendarImpressionModal(title) {
-    state.impressionContext = { type: 'calendar', title };
+function openCalendarImpressionModal(bookId) {
+    const found = findBookByIdLocal(bookId);
+    const title = found ? found.book.title : '';
+    state.impressionContext = { type: 'calendar', bookId, title };
     document.getElementById('imp-modal-book-title').textContent = `«${title}»`;
     document.getElementById('imp-modal-text').value = '';
     document.getElementById('add-impression-modal').style.display = 'flex';
@@ -303,9 +315,8 @@ async function saveCalendarImpression() {
     if (!text) return;
     try {
         if (state.impressionContext.type === 'calendar') {
-            const found = findBookByTitleLocal(state.impressionContext.title);
-            if (!found) { closeAddImpressionModal(); return; }
-            const book = found.book;
+            const book = await db.books.get(state.impressionContext.bookId);
+            if (!book) { closeAddImpressionModal(); return; }
             const impressions = Array.isArray(book.impressions) ? [...book.impressions] : [];
             impressions.push({ text, date: selectedCalendarDateStr });
             await db.books.update(book.id, { impressions, updatedAt: Date.now() });
@@ -321,8 +332,10 @@ async function saveCalendarImpression() {
     }
 }
 
-function openCalendarQuoteModal(title) {
-    state.quoteContext = { type: 'calendar', title };
+function openCalendarQuoteModal(bookId) {
+    const found = findBookByIdLocal(bookId);
+    const title = found ? found.book.title : '';
+    state.quoteContext = { type: 'calendar', bookId, title };
     document.getElementById('quote-modal-book-title').textContent = `«${title}»`;
     document.getElementById('quote-modal-text').value = '';
     document.getElementById('add-quote-modal').style.display = 'flex';
@@ -339,9 +352,8 @@ async function saveCalendarQuote() {
     if (!text) return;
     try {
         if (state.quoteContext.type === 'calendar') {
-            const found = findBookByTitleLocal(state.quoteContext.title);
-            if (!found) { closeAddQuoteModal(); return; }
-            const book = found.book;
+            const book = await db.books.get(state.quoteContext.bookId);
+            if (!book) { closeAddQuoteModal(); return; }
             const quotes = Array.isArray(book.quotes) ? [...book.quotes] : [];
             quotes.push({ text, date: selectedCalendarDateStr });
             await db.books.update(book.id, { quotes, updatedAt: Date.now() });
@@ -355,8 +367,8 @@ async function saveCalendarQuote() {
     }
 }
 
-function calendarEntryMove(title) {
-    moveContext = { sourceDate: selectedCalendarDateStr, title };
+function calendarEntryMove(bookId) {
+    moveContext = { sourceDate: selectedCalendarDateStr, bookId };
     moveCalendarDate = new Date();
     renderMoveCalendar();
     document.getElementById('move-date-modal').style.display = 'flex';
@@ -364,7 +376,7 @@ function calendarEntryMove(title) {
 
 function closeMoveDateModal() {
     document.getElementById('move-date-modal').style.display = 'none';
-    moveContext = { sourceDate: null, title: null };
+    moveContext = { sourceDate: null, bookId: null };
 }
 
 function renderMoveCalendar() {
@@ -409,17 +421,21 @@ function changeMoveDateMonth(offset) {
 }
 
 async function executeMoveDate(newDateStr) {
-    if (!moveContext.sourceDate || !moveContext.title) return;
+    if (!moveContext.sourceDate || !moveContext.bookId) return;
     try {
-        const sourceTitles = [...(state.calendar[moveContext.sourceDate] || [])];
-        const idx = sourceTitles.indexOf(moveContext.title);
+        const bookId = moveContext.bookId;
+        const sourceEntries = [...(state.calendar[moveContext.sourceDate] || [])];
+        const idx = sourceEntries.findIndex(e => calendarEntryBookId(e) === bookId);
         if (idx > -1) {
-            sourceTitles.splice(idx, 1);
-            await setCalendarTitles(moveContext.sourceDate, sourceTitles);
+            sourceEntries.splice(idx, 1);
+            await setCalendarEntries(moveContext.sourceDate, sourceEntries);
         }
-        const targetTitles = [...(state.calendar[newDateStr] || [])];
-        if (!targetTitles.includes(moveContext.title)) targetTitles.push(moveContext.title);
-        await setCalendarTitles(newDateStr, targetTitles);
+        const targetEntries = [...(state.calendar[newDateStr] || [])];
+        if (!targetEntries.some(e => calendarEntryBookId(e) === bookId)) {
+            const found = findBookByIdLocal(bookId);
+            targetEntries.push({ bookId, bookTitle: found ? found.book.title : '' });
+        }
+        await setCalendarEntries(newDateStr, targetEntries);
         await syncCalendarFromDb();
         await renderCalendar();
         closeMoveDateModal();
@@ -430,13 +446,13 @@ async function executeMoveDate(newDateStr) {
     }
 }
 
-async function calendarEntryDelete(title) {
+async function calendarEntryDelete(bookId) {
     try {
-        const titles = [...(state.calendar[selectedCalendarDateStr] || [])];
-        const idx = titles.indexOf(title);
+        const entries = [...(state.calendar[selectedCalendarDateStr] || [])];
+        const idx = entries.findIndex(e => calendarEntryBookId(e) === bookId);
         if (idx === -1) return;
-        titles.splice(idx, 1);
-        await setCalendarTitles(selectedCalendarDateStr, titles);
+        entries.splice(idx, 1);
+        await setCalendarEntries(selectedCalendarDateStr, entries);
         await syncCalendarFromDb();
         await renderCalendar();
         await showCalendarEntriesView();

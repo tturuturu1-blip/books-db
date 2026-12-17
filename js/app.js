@@ -107,6 +107,29 @@ function findBookByTitleLocal(title) {
     return null;
 }
 
+function findBookByIdLocal(id) {
+    if (!id) return null;
+    for (const cab of CABINETS) {
+        const slots = state.library[cab] || [];
+        for (let i = 0; i < slots.length; i++) {
+            if (slots[i] && slots[i].id === id) return { book: slots[i], category: cab, index: i };
+        }
+    }
+    return null;
+}
+
+// Разрешает запись календаря в книгу: сначала по внутреннему id, затем по названию (совместимость).
+function resolveCalendarEntry(entry) {
+    if (!entry) return null;
+    if (typeof entry === 'string') return findBookByIdLocal(entry) || findBookByTitleLocal(entry);
+    if (entry.bookId) {
+        const byId = findBookByIdLocal(entry.bookId);
+        if (byId) return byId;
+    }
+    if (entry.bookTitle) return findBookByTitleLocal(entry.bookTitle);
+    return null;
+}
+
 async function initAppAfterAuth() {
     try { await initDb(); } catch (e) { console.error('Ошибка инициализации БД:', e); }
     try { await syncAllFromDb(); } catch (e) { console.error('Ошибка загрузки данных:', e); }
@@ -262,6 +285,7 @@ function toggleTheme() {
     const isDark = !document.body.classList.contains('dark-theme');
     document.body.classList.toggle('dark-theme', isDark);
     localStorage.setItem('theme', isDark ? 'dark' : 'light');
+    localStorage.setItem('themeUpdatedAt', Date.now());
     updateThemeBtn(isDark);
     if (typeof syncSettings === 'function' && currentUser) syncSettings(currentUser.id);
 }
@@ -279,6 +303,7 @@ function closeGoalModal() { document.getElementById('goal-modal').style.display 
 function saveGoal() {
     const goal = parseInt(document.getElementById('goal-input').value) || 0;
     localStorage.setItem('readingGoal', goal);
+    localStorage.setItem('goalUpdatedAt', Date.now());
     closeGoalModal();
     if (typeof renderStats === 'function') renderStats();
     if (typeof syncSettings === 'function' && currentUser) syncSettings(currentUser.id);
@@ -384,6 +409,15 @@ async function importData(event) {
     reader.readAsText(file);
     event.target.value = '';
 }
+
+// Обработка кнопки «Назад» в браузере: возврат на предыдущий экран приложения.
+// updateUrlHash использует pushState, поэтому при возврате браузер сам меняет hash,
+// и повторной записи в историю не происходит.
+window.addEventListener('popstate', (e) => {
+    let page = (e.state && e.state.page) || location.hash.replace(/^#\//, '') || 'library';
+    if (!(page in PAGE_INDEX_MAP)) page = 'library';
+    if (page !== state.currentPage) navigateTo(page);
+});
 
 window.addEventListener('load', async () => {
     setTimeout(async () => {

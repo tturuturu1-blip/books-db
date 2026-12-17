@@ -230,6 +230,9 @@ async function saveDetails() {
                 }
             }
             await db.books.put(updated);
+            if (book.title !== newTitle && typeof propagateBookRename === 'function') {
+                await propagateBookRename(book.id, book.title, newTitle);
+            }
             await syncLibraryFromDb();
             await syncCalendarFromDb();
             if (moved) state.editContext.detailTarget = { source: 'library', category: 'read', index: updated.slot, bookId: updated.id, book: updated };
@@ -383,7 +386,7 @@ async function saveImpressionFromDetails(text) {
     if (!target) return;
     const book = target.book;
     const impressions = Array.isArray(book.impressions) ? [...book.impressions] : [];
-    impressions.push({ text, date: getTodayIsoStr() });
+    impressions.push({ text, date: getTodayIso() });
     const updated = { ...book, impressions, updatedAt: Date.now() };
     if (target.source === 'library') { await db.books.put(updated); await syncLibraryFromDb(); }
     else {
@@ -523,7 +526,7 @@ async function saveQuote() {
     if (!text) return;
     const book = target.book;
     const quotes = Array.isArray(book.quotes) ? [...book.quotes] : [];
-    quotes.push({ text, date: getTodayIsoStr() });
+    quotes.push({ text, date: getTodayIso() });
     const updated = { ...book, quotes, updatedAt: Date.now() };
     if (target.source === 'library') { await db.books.put(updated); await syncLibraryFromDb(); }
     else {
