@@ -140,38 +140,38 @@ async function syncCalendar(userId) {
         }
     }
 
-    // 2. Отправляем локальные изменения
+    // 2. Отправляем локальные изменения.
+    // ВАЖНО: не используем upsert с onConflict по (user_id,date,book_title),
+    // чтобы не зависеть от наличия составного уникального ключа в базе.
+    // Есть запись в облаке — обновляем её по id; нет — вставляем новую.
     const updatedLocal = await db.calendar.toArray();
-    const toUpload = [];
+    const remoteByKey = new Map(remote.map(r => [`${r.date}|${r.book_title}`, r]));
+    const toInsert = [];
     
     for (const l of updatedLocal) {
         const key = `${l.date}|${l.bookTitle}`;
-        const r = remote.find(x => `${x.date}|${x.book_title}` === key);
+        const r = remoteByKey.get(key);
+        const payload = {
+            user_id: userId, date: l.date, book_title: l.bookTitle,
+            deleted: l.deleted, updated_at: new Date(l.updatedAt).toISOString()
+        };
         
         if (!r) {
-            // Нет в облаке - отправляем
-            toUpload.push({
-                user_id: userId, date: l.date, book_title: l.bookTitle,
-                deleted: l.deleted, updated_at: new Date(l.updatedAt).toISOString()
-            });
+            toInsert.push(payload);
         } else {
-            // Есть в облаке - проверяем, не новее ли локальная
             const rTime = r.updated_at ? new Date(r.updated_at).getTime() : 0;
             if (l.updatedAt > rTime) {
-                toUpload.push({
-                    user_id: userId, date: l.date, book_title: l.bookTitle,
-                    deleted: l.deleted, updated_at: new Date(l.updatedAt).toISOString()
-                });
+                const { error: updErr } = await supabaseClient.from('calendar').update(payload).eq('id', r.id);
+                if (updErr) throw updErr;
             }
         }
     }
 
-    if (toUpload.length > 0) {
-        for (let i = 0; i < toUpload.length; i += 50) {
-            const chunk = toUpload.slice(i, i + 50);
-            const { error } = await supabaseClient.from('calendar')
-                .upsert(chunk, { onConflict: 'user_id,date,book_title' });
-            if (error) throw error;
+    if (toInsert.length > 0) {
+        for (let i = 0; i < toInsert.length; i += 50) {
+            const chunk = toInsert.slice(i, i + 50);
+            const { error: insErr } = await supabaseClient.from('calendar').insert(chunk);
+            if (insErr) throw insErr;
         }
     }
 }
