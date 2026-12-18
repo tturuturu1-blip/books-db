@@ -16,8 +16,9 @@ async function renderCollections() {
         const booksArr = Array.isArray(col.books) ? col.books : [];
         if (booksArr.length === 0) booksHtml = '<div style="font-size:12px; color:#888;">Пусто</div>';
         else {
-            booksHtml = booksArr.map(title => {
-                const found = findBookByTitleLocal(title);
+            booksHtml = booksArr.map(entry => {
+                const found = findBookByIdLocal(entry) || findBookByTitleLocal(entry);
+                const title = found ? found.book.title : entry;
                 const cover = found?.book?.cover;
                 if (cover) return `<div class="collection-book-item"><img src="${escapeHtml(cover)}" class="collection-book-cover" alt="" loading="lazy"><div class="collection-book-title">${escapeHtml(title)}</div></div>`;
                 return `<span style="display:inline-block; background:#ddd; padding:2px 8px; border-radius:10px; font-size:12px; margin:2px;">${escapeHtml(title)}</span>`;
@@ -99,7 +100,7 @@ function openCollectionModal(colId) {
             opt.onclick = (ev) => {
                 ev.stopPropagation();
                 document.getElementById('collection-selected-text').textContent = book.title;
-                document.getElementById('col-select-book').value = book.title;
+                document.getElementById('col-select-book').value = book.id;
                 document.getElementById('collection-custom-select').classList.remove('open');
             };
             optionsContainer.appendChild(opt);
@@ -126,14 +127,14 @@ function closeCollectionModal() {
 }
 
 async function addBookToCollection() {
-    const title = document.getElementById('col-select-book').value;
-    if (!title || title === 'Нет доступных книг') return;
+    const bookId = document.getElementById('col-select-book').value;
+    if (!bookId || bookId === 'Нет доступных книг') return;
     try {
         const col = await db.collections.get(selectedCollectionId);
         if (!col) return;
         if (!Array.isArray(col.books)) col.books = [];
-        if (!col.books.includes(title)) {
-            col.books.push(title);
+        if (!col.books.includes(bookId)) {
+            col.books.push(bookId);
             col.updatedAt = Date.now();
             await db.collections.put(col);
             await syncCollectionsFromDb(); await renderCollections();
