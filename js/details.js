@@ -230,6 +230,9 @@ async function saveDetails() {
                 }
             }
             await db.books.put(updated);
+            if (book.title !== newTitle && typeof propagateBookRename === 'function') {
+                await propagateBookRename(book.id, book.title, newTitle);
+            }
             await syncLibraryFromDb();
             await syncCalendarFromDb();
             if (moved) state.editContext.detailTarget = { source: 'library', category: 'read', index: updated.slot, bookId: updated.id, book: updated };
