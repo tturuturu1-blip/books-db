@@ -49,33 +49,43 @@ function initAuth() {
 // АВТОРИЗАЦИЯ (Вход и Регистрация)
 // ============================================================
 async function handleAuth(action) {
-    const email = document.getElementById('auth-email').value.trim();
-    const password = document.getElementById('auth-password').value;
-    const errorEl = document.getElementById('auth-error');
-    
+    const isLogin = action === 'login';
+    const emailEl = document.getElementById(isLogin ? 'auth-email' : 'auth-reg-email');
+    const passwordEl = document.getElementById(isLogin ? 'auth-password' : 'auth-reg-password');
+    const errorEl = document.getElementById(isLogin ? 'auth-error' : 'auth-reg-error');
+
+    const email = (emailEl?.value || '').trim();
+    const password = passwordEl?.value || '';
+
     if (!email || !password) {
-        showAuthError('Введите Email и пароль');
+        showAuthError('Введите Email и пароль', errorEl);
         return;
     }
 
     if (!isOnline()) {
-        showAuthError('Нет подключения к интернету. Проверьте сеть.');
+        showAuthError('Нет подключения к интернету. Проверьте сеть.', errorEl);
         return;
     }
 
-    errorEl.style.display = 'none';
-    
-    // Блокируем кнопки (правка 3 и 8)
-    const loginBtn = document.querySelector('.auth-buttons .btn-save');
-    const registerBtn = document.querySelector('.auth-buttons .btn-cancel');
-    const originalLoginText = loginBtn.textContent;
-    const originalRegText = registerBtn.textContent;
+    if (errorEl) errorEl.style.display = 'none';
 
-    loginBtn.disabled = true; loginBtn.style.opacity = '0.7';
-    registerBtn.disabled = true; registerBtn.style.opacity = '0.7';
-    
-    if (action === 'login') loginBtn.textContent = 'Вход...';
-    if (action === 'register') registerBtn.textContent = 'Регистрация...';
+    // Блокируем элементы во время запроса
+    const mainBtn = document.getElementById(isLogin ? 'auth-login-btn' : 'auth-register-btn');
+    const switchLink = document.getElementById(isLogin ? 'auth-register-link' : 'auth-login-link');
+    const originalMainText = mainBtn ? mainBtn.textContent : '';
+    const originalSwitchText = switchLink ? switchLink.textContent : '';
+
+    const setAuthBusy = (busy) => {
+        if (mainBtn) { mainBtn.disabled = busy; mainBtn.style.opacity = busy ? '0.7' : '1'; }
+        if (switchLink) {
+            switchLink.style.pointerEvents = busy ? 'none' : '';
+            switchLink.style.opacity = busy ? '0.5' : '';
+        }
+    };
+
+    setAuthBusy(true);
+
+    if (mainBtn) mainBtn.textContent = isLogin ? 'Вход...' : 'Регистрация...';
 
     try {
         console.log(`[Auth] Попытка ${action} для ${email}`);
@@ -100,25 +110,45 @@ async function handleAuth(action) {
             } else {
                 // На случай, если Confirm Email всё-таки включится в будущем
                 showToast('Регистрация успешна! Проверьте почту.', 'success');
-                document.getElementById('auth-password').value = '';
+                if (passwordEl) passwordEl.value = '';
             }
         }
     } catch (err) {
         console.error('[Auth Error]:', err);
         showAuthError(translateAuthError(err.message));
     } finally {
-        // Разблокируем кнопки
-        loginBtn.disabled = false; loginBtn.style.opacity = '1';
-        registerBtn.disabled = false; registerBtn.style.opacity = '1';
-        loginBtn.textContent = originalLoginText;
-        registerBtn.textContent = originalRegText;
+        // Разблокируем элементы
+        setAuthBusy(false);
+        if (mainBtn) mainBtn.textContent = originalMainText;
+        if (switchLink) switchLink.textContent = originalSwitchText;
     }
 }
 
-function showAuthError(msg) {
-    const errorEl = document.getElementById('auth-error');
+function showAuthError(msg, errorEl = document.getElementById('auth-error')) {
+    if (!errorEl) return;
     errorEl.textContent = msg;
     errorEl.style.display = 'block';
+}
+
+// Переключение между экраном входа и экраном регистрации
+function showRegisterView() {
+    const loginCard = document.getElementById('login-card');
+    const registerCard = document.getElementById('register-card');
+    if (loginCard) loginCard.style.display = 'none';
+    if (registerCard) registerCard.style.display = 'block';
+    const err = document.getElementById('auth-error'); if (err) err.style.display = 'none';
+    const regErr = document.getElementById('auth-reg-error'); if (regErr) regErr.style.display = 'none';
+    setTimeout(() => { const el = document.getElementById('auth-reg-email'); if (el) el.focus(); }, 100);
+}
+
+function showLoginView() {
+    const loginCard = document.getElementById('login-card');
+    const registerCard = document.getElementById('register-card');
+    if (registerCard) registerCard.style.display = 'none';
+    if (loginCard) loginCard.style.display = 'block';
+    const err = document.getElementById('auth-error'); if (err) err.style.display = 'none';
+    const regErr = document.getElementById('auth-reg-error'); if (regErr) regErr.style.display = 'none';
+    setTimeout(() => { const el = document.getElementById('auth-email'); if (el) el.focus(); }, 100);
 }
 
 // ============================================================
@@ -171,6 +201,9 @@ async function handleLogout(askConfirm = true) {
         document.getElementById('main-app').style.display = 'none';
         document.getElementById('auth-screen').style.display = 'flex';
         document.getElementById('auth-password').value = '';
+        const regPass = document.getElementById('auth-reg-password');
+        if (regPass) regPass.value = '';
+        if (typeof showLoginView === 'function') showLoginView();
         
         showToast('Вы вышли из аккаунта', 'info');
     } catch (err) {
@@ -275,15 +308,14 @@ function createForgotPasswordModal() {
 function initPasswordToggle() {
     const toggleBtn = document.getElementById('toggle-password');
     const passwordInput = document.getElementById('auth-password');
-    if (toggleBtn && passwordInput) {
-        // Убираем старый обработчик, если он был в HTML
-        toggleBtn.onclick = null; 
-        toggleBtn.addEventListener('click', function() {
-            const type = passwordInput.getAttribute('type') === 'password' ? 'text' : 'password';
-            passwordInput.setAttribute('type', type);
-            this.textContent = type === 'password' ? '👁️' : '👁️‍🗨️';
-        });
-    }
+    if (!toggleBtn || !passwordInput) return;
+    // Убираем старый обработчик, если он был в HTML
+    toggleBtn.onclick = null;
+    toggleBtn.addEventListener('click', function () {
+        const reveal = passwordInput.getAttribute('type') === 'password';
+        passwordInput.setAttribute('type', reveal ? 'text' : 'password');
+        this.classList.toggle('revealed', reveal);
+    });
 }
 
 // ============================================================

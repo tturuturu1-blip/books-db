@@ -154,6 +154,14 @@ function renderShelvesView() {
         }
     };
 
+    // Контекстное меню по правому клику на книге (делегирование, работает и для клонов)
+    container.oncontextmenu = (e) => {
+        const bookDiv = e.target.closest('.book');
+        if (!bookDiv || bookDiv.classList.contains('empty')) return;
+        e.preventDefault();
+        openContextMenu(e, bookDiv.dataset.cabinet, parseInt(bookDiv.dataset.slot));
+    };
+
     container.addEventListener('dragstart', (e) => {
         const bookDiv = e.target.closest('.book');
         if (!bookDiv || bookDiv.classList.contains('empty')) return;
@@ -424,6 +432,13 @@ function createBookElement(cabinet, slot, heightClass, bookData) {
 function renderGridView() {
     const container = document.getElementById('grid-view-container');
     container.innerHTML = '';
+    // Контекстное меню по правому клику на книге в режиме плитки
+    container.oncontextmenu = (e) => {
+        const item = e.target.closest('.grid-book-item');
+        if (!item) return;
+        e.preventDefault();
+        openContextMenu(e, item.dataset.cabinet, parseInt(item.dataset.slot));
+    };
 
     CABINETS.forEach(cab => {
         const books = state.library[cab].filter(b => b !== null);
@@ -457,6 +472,8 @@ function renderGridView() {
                 itemDiv.className = 'grid-book-item';
                 itemDiv.dataset.bookId = book.id || '';
                 const realIndex = state.library[cab].indexOf(book);
+                itemDiv.dataset.cabinet = cab;
+                itemDiv.dataset.slot = realIndex;
                 itemDiv.onclick = (e) => {
                     e.stopPropagation();
                     if (shelfSelectionMode) { toggleBookSelection(itemDiv); return; }

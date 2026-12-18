@@ -5,6 +5,9 @@
 
 let isSyncing = false;
 
+// Кэш результата проверки наличия колонки book_id в таблице calendar (один раз за сессию).
+let _calendarHasBookId = null;
+
 // Функция для отправки события прогресса
 function emitSyncProgress(percent, text) {
     document.dispatchEvent(new CustomEvent('syncProgress', { detail: { percent, text } }));
@@ -116,12 +119,12 @@ async function syncCalendar(userId) {
 
     const local = await db.calendar.toArray();
     
-    // Проверяем, есть ли в облаке колонка book_id (миграция могла ещё не выполняться)
-    let useBookId = true;
-    {
+    // Проверяем наличие колонки book_id один раз за сессию (миграция могла ещё не выполняться).
+    if (_calendarHasBookId === null) {
         const probe = await supabaseClient.from('calendar').select('book_id').limit(1);
-        if (probe.error) useBookId = false;
+        _calendarHasBookId = !probe.error;
     }
+    const useBookId = _calendarHasBookId;
 
     const localBooks = await db.books.toArray();
     const bookById = new Map(localBooks.map(b => [b.id, b]));
@@ -176,6 +179,7 @@ async function syncCalendar(userId) {
         return remoteByTitleKey.get(`${l.date}|${l.bookTitle}`) || null;
     };
     const toInsert = [];
+    const toUpdate = [];
     
     for (const l of updatedLocal) {
         const r = findRemote(l);
@@ -193,11 +197,18 @@ async function syncCalendar(userId) {
             const rTime = r.updated_at ? new Date(r.updated_at).getTime() : 0;
             // Обновляем, если локальная запись новее ИЛИ в облаке ещё нет book_id, а локально он есть
             const needUpdate = l.updatedAt > rTime || (useBookId && l.bookId && r.book_id !== l.bookId);
-            if (needUpdate) {
-                const { error: updErr } = await supabaseClient.from('calendar').update(payload).eq('id', r.id);
-                if (updErr) throw updErr;
-            }
+            if (needUpdate) toUpdate.push({ id: r.id, payload });
         }
+    }
+
+    // Обновления выполняем параллельно батчами — вместо «лестницы» последовательных запросов.
+    for (let i = 0; i < toUpdate.length; i += 25) {
+        const chunk = toUpdate.slice(i, i + 25);
+        const results = await Promise.all(
+            chunk.map(u => supabaseClient.from('calendar').update(u.payload).eq('id', u.id))
+        );
+        const failed = results.find(res => res.error);
+        if (failed) throw failed.error;
     }
 
     if (toInsert.length > 0) {
@@ -274,21 +285,39 @@ async function syncWishlists(userId) {
 
 async function syncSettings(userId) {
     const { data: remote, error } = await supabaseClient.from('user_settings').select('*').eq('user_id', userId).maybeSingle();
+    let themeChanged = false;
+    let goalChanged = false;
+
     if (error) { console.warn('Ошибка настроек:', error.message); }
     else if (remote) {
         if (remote.goal_books !== undefined) {
             const localTime = parseInt(localStorage.getItem('goalUpdatedAt') || '0');
-            if (Date.now() - localTime > 5000) localStorage.setItem('readingGoal', remote.goal_books);
+            if (Date.now() - localTime > 5000) {
+                if (String(remote.goal_books) !== localStorage.getItem('readingGoal')) goalChanged = true;
+                localStorage.setItem('readingGoal', remote.goal_books);
+            }
         }
         if (remote.theme) {
             const localTime = parseInt(localStorage.getItem('themeUpdatedAt') || '0');
-            if (Date.now() - localTime > 5000) localStorage.setItem('theme', remote.theme);
+            if (Date.now() - localTime > 5000) {
+                if (remote.theme !== localStorage.getItem('theme')) themeChanged = true;
+                localStorage.setItem('theme', remote.theme);
+            }
         }
     }
 
+    // Применяем полученные из облака настройки к интерфейсу сразу,
+    // иначе тема и цель обновятся только после перезагрузки страницы.
+    if (themeChanged && typeof loadTheme === 'function') loadTheme();
+    if (goalChanged && typeof state !== 'undefined' && state.currentPage === 'stats' && typeof renderStats === 'function') renderStats();
+
     const goal = parseInt(localStorage.getItem('readingGoal')) || 0;
     const theme = localStorage.getItem('theme') || 'light';
-    
+
+    // Не пишем в облако, если значения не изменились — иначе upsert
+    // выполняется при каждой синхронизации без необходимости.
+    if (remote && remote.goal_books === goal && remote.theme === theme) return;
+
     await supabaseClient.from('user_settings').upsert({ user_id: userId, goal_books: goal, theme: theme }, { onConflict: 'user_id' });
 }
 

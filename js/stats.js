@@ -14,7 +14,7 @@ const CHART_COLORS = ['#8b6f47', '#a67c52', '#c19a6b', '#5a7d6e', '#7a8f7d', '#9
 
 async function _computeStatCounts() {
     const books = await getAllBooks();
-    let readCount = 0, readingCount = 0, plannedCount = 0, droppedCount = 0;
+    let readCount = 0, readingCount = 0, plannedCount = 0, droppedCount = 0, pausedCount = 0;
     let totalRating = 0, ratedCount = 0;
 
     books.forEach(b => {
@@ -23,6 +23,7 @@ async function _computeStatCounts() {
             if (b.rating > 0) { totalRating += b.rating; ratedCount++; }
         } else if (b.cabinet === 'reading') readingCount++;
         else if (b.cabinet === 'planned') plannedCount++;
+        else if (b.cabinet === 'paused') pausedCount++;
         else if (b.cabinet === 'dropped') droppedCount++;
     });
 
@@ -30,7 +31,7 @@ async function _computeStatCounts() {
     const wishlistCount = wishlists.reduce((acc, l) => acc + (Array.isArray(l.books) ? l.books.length : 0) + (Array.isArray(l.completed) ? l.completed.length : 0), 0);
     const collections = await getCollections();
 
-    return { readCount, readingCount, plannedCount, droppedCount, avgRating: ratedCount > 0 ? (totalRating / ratedCount).toFixed(1) : '0.0', wishlistCount, collectionsCount: collections.length };
+    return { readCount, readingCount, plannedCount, pausedCount, droppedCount, avgRating: ratedCount > 0 ? (totalRating / ratedCount).toFixed(1) : '0.0', wishlistCount, collectionsCount: collections.length };
 }
 
 async function renderStats() {
@@ -56,6 +57,7 @@ async function renderStats() {
         { label: 'Всего прочитано', value: c.readCount },
         { label: 'Читаю сейчас', value: c.readingCount },
         { label: 'В планах', value: c.plannedCount },
+        { label: 'На паузе', value: c.pausedCount },
         { label: 'Брошено', value: c.droppedCount },
         { label: 'Средняя оценка', value: c.avgRating },
         { label: 'Коллекций', value: c.collectionsCount },

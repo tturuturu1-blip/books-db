@@ -200,6 +200,28 @@ input, textarea, .readonly-value, .detail-list-item-desc {
     font-size: 14px;
 }
 
+#auth-password { padding-right: 42px; }
+.password-input-wrap { position: relative; }
+.password-toggle {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: none;
+    border: none;
+    padding: 4px;
+    cursor: pointer;
+    color: var(--ink-color);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.password-toggle svg { width: 20px; height: 20px; display: block; }
+.password-toggle .icon-eye-off { display: none; }
+.password-toggle.revealed .icon-eye { display: none; }
+.password-toggle.revealed .icon-eye-off { display: block; }
+.password-toggle:hover { opacity: 0.7; }
+
 .auth-buttons {
     display: flex;
     flex-direction: column;
@@ -213,6 +235,21 @@ input, textarea, .readonly-value, .detail-list-item-desc {
     margin: 0 auto;
     padding: 12px 24px;
 }
+
+.auth-switch {
+    text-align: center;
+    margin-top: 18px;
+    font-size: 14px;
+    color: var(--ink-color);
+    opacity: 0.8;
+}
+.auth-switch a {
+    color: var(--ink-color);
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+}
+.auth-switch a:hover { opacity: 0.7; }
 
 /* ============================================================
    ОСНОВНОЙ ИНТЕРФЕЙС
@@ -879,7 +916,38 @@ body.dark-theme .custom-select-option.selected { background: rgba(255,255,255,0.
    ============================================================ */
 #page-details { background: transparent; }
 .details-block { background: var(--paper-bg); border: 2px solid var(--ink-color); border-radius: 12px; padding: 20px; margin-bottom: 25px; }
+#block-profile { position: relative; }
+#page-details #top-action-btn {
+    position: absolute;
+    top: 15px;
+    right: 15px;
+    z-index: 5;
+}
+
+/* Разделитель и вкладки в карточке книги */
+.details-divider { border: 0; border-top: 2px solid var(--ink-color); opacity: 0.35; margin: 28px 0 22px; }
+body.dark-theme .details-divider { opacity: 0.5; }
+.details-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.details-tab {
+    background: transparent;
+    border: 1px solid var(--ink-color);
+    border-radius: 16px;
+    padding: 6px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-color);
+    cursor: pointer;
+    transition: background 0.2s, color 0.2s;
+}
+.details-tab:hover { background: rgba(0,0,0,0.05); }
+body.dark-theme .details-tab:hover { background: rgba(255,255,255,0.1); }
+.details-tab.active { background: var(--ink-color); color: var(--paper-bg); }
+.details-tab-panels { margin-top: 20px; }
+/* Панели вкладок находятся внутри карточки книги — без отдельной рамки/фона */
+.details-tab-panels .tab-panel { margin: 0; background: transparent; border: none; border-radius: 0; padding: 0; }
 .details-block-title { font-family: 'Playfair Display', serif; font-size: 1.4rem; margin-top: 0; margin-bottom: 20px; color: var(--ink-color); border-bottom: 1px solid rgba(0,0,0,0.1); padding-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+/* Тулбар панели вкладки: только кнопка добавления, без дублирующего заголовка */
+.details-panel-toolbar { display: flex; justify-content: flex-end; margin-bottom: 10px; }
 body.dark-theme .details-block-title { border-color: rgba(255,255,255,0.1); }
 .profile-layout { display: flex; gap: 30px; }
 @media (max-width: 768px) { .profile-layout { flex-direction: column; align-items: center; } }
@@ -914,9 +982,10 @@ body.dark-theme .detail-list-item { border-color: rgba(255,255,255,0.1); }
 .detail-list-item-title { font-weight: 600; font-size: 14px; margin-bottom: 4px; word-break: break-word; }
 .detail-list-item-desc { font-size: 13px; color: var(--ink-color); opacity: 0.8; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
 .detail-list-item-role { font-size: 11px; color: var(--ink-color); opacity: 0.5; text-transform: uppercase; font-weight: 600; }
-.detail-list-item-delete { position: absolute; top: 5px; right: 5px; width: 24px; height: 24px; border-radius: 50%; border: none; background: transparent; color: #d9534f; cursor: pointer; display: flex; justify-content: center; align-items: center; opacity: 0.5; transition: opacity 0.2s; }
-.detail-list-item-delete:hover { opacity: 1; }
-.detail-list-item-delete svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+.detail-list-item-actions { position: static; align-self: flex-start; flex-shrink: 0; display: flex; gap: 6px; }
+.detail-list-item-actions button { width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid var(--ink-color); background: transparent; color: var(--ink-color); cursor: pointer; display: flex; justify-content: center; align-items: center; transition: all 0.2s; padding: 0; }
+.detail-list-item-actions button:hover { background: var(--ink-color); color: var(--paper-bg); }
+.detail-list-item-actions svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .readonly-value { padding: 8px 0; font-size: 14px; color: var(--ink-color); line-height: 1.5; word-break: break-word; }
 .readonly-value:empty { display: none; }
 .readonly-value[style*="white-space: pre-wrap"] { padding: 8px; border: 1px solid transparent; }
@@ -1049,7 +1118,7 @@ body.dark-theme .collection-header, body.dark-theme .wishlist-header { border-co
     gap: 10px;
 }
 /* Кнопки-иконки (стиль как у кнопок на странице «Мои коллекции») */
-#library-edit-fab .fab-btn { display: none; background: #ffffff; }
+#library-edit-fab .fab-btn { display: none; background: var(--paper-bg); }
 #library-edit-fab .fab-btn:hover {
     background: var(--ink-color);
     color: var(--paper-bg);

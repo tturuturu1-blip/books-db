@@ -20,6 +20,9 @@ const state = {
 const ICON_EDIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>`;
 const ICON_SAVE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>`;
 
+// Защита от повторного навешивания глобальных обработчиков (при повторном входе)
+let _globalListenersBound = false;
+
 let _authorCache = null, _genreCache = null, _tagCache = null;
 function invalidateAuthorCache() { _authorCache = null; }
 function invalidateGenreCache() { _genreCache = null; }
@@ -149,18 +152,39 @@ async function initAppAfterAuth() {
     await renderLibrary();
     await navigateTo('library');
 
-    document.addEventListener('click', handleGlobalClick);
-    window.addEventListener('scroll', handleGlobalScroll, true);
-    
-    document.addEventListener('visibilitychange', async () => {
-        if (!document.hidden) { await syncAllFromDb(); await renderLibrary(); }
-    });
+    // Глобальные обработчики навешиваем только один раз,
+    // иначе при повторном входе (после выхода) они дублируются.
+    if (!_globalListenersBound) {
+        _globalListenersBound = true;
+        document.addEventListener('click', handleGlobalClick);
+        window.addEventListener('scroll', handleGlobalScroll, true);
+
+        document.addEventListener('visibilitychange', async () => {
+            if (!document.hidden) {
+                await syncAllFromDb();
+                await renderLibrary();
+                await refreshActivePage();
+            }
+        });
+    }
 }
 
 function resetAppState() {
     state.library = { reading: [], read: [], planned: [], paused: [], dropped: [] };
     state.calendar = {}; state.collections = []; state.wishlist = [];
     document.getElementById('page-library').classList.add('active');
+}
+
+// Перерисовывает активную страницу (кроме библиотеки) после фонового обновления данных,
+// чтобы на экране не оставались устаревшие данные.
+async function refreshActivePage() {
+    const page = state.currentPage;
+    if (page === 'reading-now' && typeof renderReadingNow === 'function') await renderReadingNow();
+    else if (page === 'calendar' && typeof renderCalendar === 'function') await renderCalendar();
+    else if (page === 'stats' && typeof renderStats === 'function') await renderStats();
+    else if (page === 'collections' && typeof renderCollections === 'function') await renderCollections();
+    else if (page === 'wishlist' && typeof renderWishlist === 'function') await renderWishlist();
+    else if (page === 'recommendations' && typeof renderRecommendations === 'function') await renderRecommendations();
 }
 
 function handleGlobalClick(e) {
@@ -360,8 +384,9 @@ const _handleGlobalSearchDebounced = debounce((query) => {
             coverHtml = `<img src="${escapeHtml(r.book.cover)}" class="search-result-cover" alt="">`;
         } else {
             const textColor = getContrastTextColor(r.book.color);
-            const shortTitle = escapeHtml(r.book.title.substring(0, 10)) + '...';
-            coverHtml = `<div class="search-result-cover" style="background-color:${r.book.color || '#eee'}; color:${textColor};">${shortTitle}</div>`;
+            const bgColor = escapeHtml(r.book.color || '#eee');
+            const shortTitle = escapeHtml((r.book.title || 'Без названия').substring(0, 10)) + '...';
+            coverHtml = `<div class="search-result-cover" style="background-color:${bgColor}; color:${textColor};">${shortTitle}</div>`;
         }
         return `
             <div class="search-result-item" onclick="goToBookFromSearch('${r.cabinet}', ${r.index})">
@@ -431,6 +456,10 @@ window.addEventListener('popstate', (e) => {
 });
 
 window.addEventListener('load', async () => {
+    // Регистрируем service worker для офлайн-режима (работает по http/https).
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
     setTimeout(async () => {
         if (typeof checkSession === 'function') await checkSession();
     }, 100);

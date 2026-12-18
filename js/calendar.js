@@ -178,7 +178,6 @@ async function handleCalendarEntryAction(action, bookId) {
 
     if (action === 'details' && typeof openDetails === 'function') {
         closeCalendarModal();
-        state.detailsOrigin = 'calendar';
         await openDetails(book.cabinet, book.slot);
     } else if (action === 'progress') {
         openProgressModal(bookId);
@@ -299,6 +298,7 @@ function openCalendarImpressionModal(bookId) {
     const found = findBookByIdLocal(bookId);
     const title = found ? found.book.title : '';
     state.impressionContext = { type: 'calendar', bookId, title };
+    document.getElementById('impression-modal-title').textContent = 'Добавить впечатление';
     document.getElementById('imp-modal-book-title').textContent = `«${title}»`;
     document.getElementById('imp-modal-text').value = '';
     document.getElementById('add-impression-modal').style.display = 'flex';
@@ -311,10 +311,11 @@ function closeAddImpressionModal() {
 
 async function saveCalendarImpression() {
     if (!state.impressionContext) return;
+    const type = state.impressionContext.type;
     const text = document.getElementById('imp-modal-text').value.trim();
     if (!text) return;
     try {
-        if (state.impressionContext.type === 'calendar') {
+        if (type === 'calendar') {
             const book = await db.books.get(state.impressionContext.bookId);
             if (!book) { closeAddImpressionModal(); return; }
             const impressions = Array.isArray(book.impressions) ? [...book.impressions] : [];
@@ -322,11 +323,13 @@ async function saveCalendarImpression() {
             await db.books.update(book.id, { impressions, updatedAt: Date.now() });
             await syncLibraryFromDb();
             if (typeof syncAll === 'function') syncAll();
-        } else if (state.impressionContext.type === 'details') {
+        } else if (type === 'details') {
             if (typeof saveImpressionFromDetails === 'function') await saveImpressionFromDetails(text);
         }
         closeAddImpressionModal();
-        await showCalendarEntriesView();
+        // Обновляем список записей только когда модалка открыта из календаря,
+        // иначе трогаем скрытый календарь без необходимости.
+        if (type === 'calendar') await showCalendarEntriesView();
     } catch (err) {
         showToast('Ошибка сохранения: ' + err.message, 'error');
     }
@@ -348,10 +351,11 @@ function closeAddQuoteModal() {
 
 async function saveCalendarQuote() {
     if (!state.quoteContext) return;
+    const type = state.quoteContext.type;
     const text = document.getElementById('quote-modal-text').value.trim();
     if (!text) return;
     try {
-        if (state.quoteContext.type === 'calendar') {
+        if (type === 'calendar') {
             const book = await db.books.get(state.quoteContext.bookId);
             if (!book) { closeAddQuoteModal(); return; }
             const quotes = Array.isArray(book.quotes) ? [...book.quotes] : [];
@@ -361,7 +365,8 @@ async function saveCalendarQuote() {
             if (typeof syncAll === 'function') syncAll();
         }
         closeAddQuoteModal();
-        await showCalendarEntriesView();
+        // Обновляем список записей только для записей из календаря.
+        if (type === 'calendar') await showCalendarEntriesView();
     } catch (err) {
         showToast('Ошибка сохранения: ' + err.message, 'error');
     }

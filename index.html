@@ -20,26 +20,56 @@
 
     <!-- ==================== ЭКРАН АВТОРИЗАЦИИ ==================== -->
     <div id="auth-screen" style="display: flex;">
-        <div class="auth-card">
+
+        <!-- Страница входа -->
+        <div class="auth-card" id="login-card">
             <img src="assets/avatar.png" alt="КниБум" class="auth-logo">
             <h1 class="auth-title">Книжный бум</h1>
             <p class="auth-subtitle">Твой волшебный читательский дневник</p>
-            
+
             <div class="form-group" style="text-align: left;">
                 <label>Email</label>
                 <input type="email" id="auth-email" placeholder="you@example.com" autocomplete="email">
             </div>
             <div class="form-group" style="text-align: left;">
                 <label>Пароль</label>
-                <input type="password" id="auth-password" placeholder="••••••••" autocomplete="current-password">
+                <div class="password-input-wrap">
+                    <input type="password" id="auth-password" placeholder="••••••••" autocomplete="current-password">
+                    <button type="button" id="toggle-password" class="password-toggle" aria-label="Показать пароль">
+                        <svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                        <svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+                    </button>
+                </div>
             </div>
-            
+
             <div id="auth-error" style="color: #d9534f; font-size: 13px; text-align: center; margin-bottom: 15px; display: none; font-weight: 600;"></div>
 
             <div class="auth-buttons">
-                <button class="btn-save" onclick="handleAuth('login')">Войти</button>
-                <button class="btn-cancel" onclick="handleAuth('register')">Зарегистрироваться</button>
+                <button class="btn-save" id="auth-login-btn" onclick="handleAuth('login')">Войти</button>
             </div>
+            <p class="auth-switch">Новый пользователь? <a href="#" id="auth-register-link" onclick="showRegisterView(); return false;">Зарегистрироваться</a></p>
+        </div>
+
+        <!-- Страница регистрации -->
+        <div class="auth-card" id="register-card" style="display: none;">
+            <h1 class="auth-title">Регистрация</h1>
+            <p class="auth-subtitle">Создай свой волшебный читательский дневник</p>
+
+            <div class="form-group" style="text-align: left;">
+                <label>Email</label>
+                <input type="email" id="auth-reg-email" placeholder="you@example.com" autocomplete="email">
+            </div>
+            <div class="form-group" style="text-align: left;">
+                <label>Пароль</label>
+                <input type="password" id="auth-reg-password" placeholder="••••••••" autocomplete="new-password">
+            </div>
+
+            <div id="auth-reg-error" style="color: #d9534f; font-size: 13px; text-align: center; margin-bottom: 15px; display: none; font-weight: 600;"></div>
+
+            <div class="auth-buttons">
+                <button class="btn-save" id="auth-register-btn" onclick="handleAuth('register')">Зарегистрироваться</button>
+            </div>
+            <p class="auth-switch">Уже есть аккаунт? <a href="#" id="auth-login-link" onclick="showLoginView(); return false;">Войти</a></p>
         </div>
     </div>
 
@@ -97,8 +127,6 @@
                     </svg>
                 </button>
 
-                <button class="icon-btn" id="top-action-btn" onclick="handleDetailsAction()" title="Редактировать" style="display: none;"></button>
-                
                 <button class="icon-btn" id="top-back-btn" onclick="goBack()" title="Назад" style="display: none;">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <line x1="19" y1="12" x2="5" y2="12"></line>
@@ -239,6 +267,7 @@
             <!-- ==================== Детали книги ==================== -->
             <div id="page-details" class="page-content">
                 <div class="details-block" id="block-profile">
+                    <button class="icon-btn" id="top-action-btn" onclick="handleDetailsAction()" title="Редактировать" style="display: none;"></button>
                     <div class="profile-layout">
                         <div class="profile-left">
                             <div class="cover-preview" id="det-cover-container">
@@ -365,20 +394,28 @@
                             </div>
                         </div>
                     </div>
-                </div>
 
-                <div class="details-block is-empty" id="block-impressions">
-                    <h3 class="details-block-title">
-                        Впечатления
+                    <hr class="details-divider">
+                    <div class="details-tabs" id="details-tabs">
+                        <button type="button" class="details-tab active" data-tab="impressions" onclick="switchDetailsTab('impressions')">Впечатления</button>
+                        <button type="button" class="details-tab" data-tab="tracker" onclick="switchDetailsTab('tracker')">Трекер чтения</button>
+                        <button type="button" class="details-tab" data-tab="plot" onclick="switchDetailsTab('plot')">Сюжет и структура</button>
+                        <button type="button" class="details-tab" data-tab="characters" onclick="switchDetailsTab('characters')">Персонажи</button>
+                        <button type="button" class="details-tab" data-tab="quotes" onclick="switchDetailsTab('quotes')">Цитаты</button>
+                        <button type="button" class="details-tab" data-tab="terms" onclick="switchDetailsTab('terms')">Термины и определения</button>
+                    </div>
+
+                    <div class="details-tab-panels" id="details-tab-panels">
+                <div class="details-block tab-panel is-empty" id="block-impressions" data-panel="impressions">
+                    <div class="details-panel-toolbar">
                         <button class="block-add-btn" onclick="openAddImpressionModalFromDetails()" title="Добавить впечатление">
                             <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         </button>
-                    </h3>
+                    </div>
                     <div class="detail-list" id="impressions-list"></div>
                 </div>
 
-                <div class="details-block is-empty" id="block-tracker">
-                    <h3 class="details-block-title">Трекер чтения</h3>
+                <div class="details-block tab-panel is-empty" id="block-tracker" data-panel="tracker">
                     <div class="profile-fields-grid">
                         <div class="profile-field">
                             <label class="profile-field-label">Дата начала</label>
@@ -393,8 +430,7 @@
                     </div>
                 </div>
 
-                <div class="details-block is-empty" id="block-plot">
-                    <h3 class="details-block-title">Сюжет и структура</h3>
+                <div class="details-block tab-panel is-empty" id="block-plot" data-panel="plot">
                     <div class="profile-field" style="margin-bottom: 15px;">
                         <label class="profile-field-label">Краткое содержание</label>
                         <textarea id="det-summary"></textarea>
@@ -412,34 +448,33 @@
                     </div>
                 </div>
 
-                <div class="details-block is-empty" id="block-characters">
-                    <h3 class="details-block-title">
-                        Персонажи
+                <div class="details-block tab-panel is-empty" id="block-characters" data-panel="characters">
+                    <div class="details-panel-toolbar">
                         <button class="block-add-btn" onclick="openCharacterModal()" title="Добавить персонажа">
                             <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         </button>
-                    </h3>
+                    </div>
                     <div class="detail-list" id="characters-list"></div>
                 </div>
 
-                <div class="details-block is-empty" id="block-quotes">
-                    <h3 class="details-block-title">
-                        Цитаты
+                <div class="details-block tab-panel is-empty" id="block-quotes" data-panel="quotes">
+                    <div class="details-panel-toolbar">
                         <button class="block-add-btn" onclick="openQuoteModal()" title="Добавить цитату">
                             <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         </button>
-                    </h3>
+                    </div>
                     <div class="detail-list" id="quotes-list"></div>
                 </div>
 
-                <div class="details-block is-empty" id="block-terms">
-                    <h3 class="details-block-title">
-                        Термины и определения
+                <div class="details-block tab-panel is-empty" id="block-terms" data-panel="terms">
+                    <div class="details-panel-toolbar">
                         <button class="block-add-btn" onclick="openTermModal()" title="Добавить термин">
                             <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         </button>
-                    </h3>
+                    </div>
                     <div class="detail-list" id="terms-list"></div>
+                </div>
+                </div>
                 </div>
             </div>
 
@@ -564,7 +599,7 @@
     <div class="modal-overlay" id="add-impression-modal">
         <div class="modal">
             <button class="modal-close-x" onclick="closeAddImpressionModal()">✕</button>
-            <h2>Добавить впечатление</h2>
+            <h2 id="impression-modal-title">Добавить впечатление</h2>
             <p class="text-center" style="margin-bottom: 15px; font-weight: bold; color: #555;" id="imp-modal-book-title"></p>
             <div class="form-group">
                 <textarea id="imp-modal-text" placeholder="Ваши впечатления..." style="min-height: 150px; resize: none;"></textarea>
@@ -594,7 +629,7 @@
     <div class="modal-overlay" id="character-modal">
         <div class="modal">
             <button class="modal-close-x" onclick="closeCharacterModal()">✕</button>
-            <h2>Добавить персонажа</h2>
+            <h2 id="character-modal-title">Добавить персонажа</h2>
             <div class="form-group">
                 <label>Имя персонажа</label>
                 <input type="text" id="char-name" placeholder="Введите имя...">
@@ -620,7 +655,7 @@
     <div class="modal-overlay" id="quote-modal">
         <div class="modal">
             <button class="modal-close-x" onclick="closeQuoteModal()">✕</button>
-            <h2>Добавить цитату</h2>
+            <h2 id="quote-modal-title">Добавить цитату</h2>
             <div class="form-group">
                 <label>Текст цитаты</label>
                 <textarea id="quote-text" placeholder="Введите текст..."></textarea>
@@ -635,7 +670,7 @@
     <div class="modal-overlay" id="term-modal">
         <div class="modal">
             <button class="modal-close-x" onclick="closeTermModal()">✕</button>
-            <h2>Добавить термин</h2>
+            <h2 id="term-modal-title">Добавить термин</h2>
             <div class="form-group">
                 <label>Термин</label>
                 <input type="text" id="term-name" placeholder="Введите термин...">
@@ -766,15 +801,6 @@
                 <button class="btn-cancel" onclick="closeWishlistBookModal()" style="flex-grow: 0; min-width: 100px;">Отмена</button>
                 <button class="btn-save" onclick="saveWishlistBook()" style="flex-grow: 0; min-width: 120px;">Сохранить</button>
             </div>
-        </div>
-    </div>
-
-    <div class="modal-overlay" id="wishlist-details-modal">
-        <div class="modal" style="text-align: center;">
-            <button class="modal-close-x" onclick="document.getElementById('wishlist-details-modal').style.display='none'">✕</button>
-            <h2 id="wishlist-det-title" style="margin-bottom: 5px;"></h2>
-            <p id="wishlist-det-author" style="font-style: italic; color: #555; margin-top: 0; margin-bottom: 20px;"></p>
-            <div id="wishlist-det-cover-container" style="margin-bottom: 25px;"></div>
         </div>
     </div>
 

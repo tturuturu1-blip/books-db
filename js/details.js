@@ -2,6 +2,10 @@
 // ============================================================
 
 let currentCoverData = '';
+let _activeDetailsTab = 'impressions';
+let _editingCharacterIndex = null;
+let _editingQuoteIndex = null;
+let _editingTermIndex = null;
 
 async function openDetails(category, index, customBook = null, source = 'library') {
     let book, detailTarget;
@@ -15,7 +19,8 @@ async function openDetails(category, index, customBook = null, source = 'library
         detailTarget = { source: 'library', category, index, bookId: book.id, book };
     }
     state.editContext.detailTarget = detailTarget;
-    state.detailsOrigin = state.currentPage;
+    // Запоминаем, откуда открыли карточку. Не перетираем origin, если мы уже в карточке.
+    if (state.currentPage !== 'details') state.detailsOrigin = state.currentPage;
     state.isEditingDetails = false;
 
     document.getElementById('det-title').textContent = book.title || '';
@@ -30,6 +35,7 @@ async function openDetails(category, index, customBook = null, source = 'library
 
     currentCoverData = book.cover || '';
     updateCoverPreview();
+    switchDetailsTab('impressions');
     await refreshDetailsView();
 
     const btn = document.getElementById('top-action-btn');
@@ -167,21 +173,44 @@ async function refreshDetailsView() {
     renderTermsList(terms);
     checkBlockVisibility('block-terms', [], terms);
 
-    document.querySelectorAll('.detail-list-item-delete').forEach(btn => {
-        btn.style.display = isEditing ? 'flex' : 'none';
-    });
+    applyDetailsTabVisibility();
 }
 
 function checkBlockVisibility(blockId, fields, array = null) {
     const isEditing = state.isEditingDetails;
     const block = document.getElementById(blockId);
     if (!block) return;
-    if (isEditing) { block.classList.remove('is-empty'); block.style.display = 'block'; return; }
+    // Показом панелей-вкладок управляет switchDetailsTab, здесь только класс состояния
+    const isTabPanel = block.classList.contains('tab-panel');
+
+    if (isEditing) {
+        block.classList.remove('is-empty');
+        if (!isTabPanel) block.style.display = 'block';
+        return;
+    }
     let hasData = false;
     if (fields) fields.forEach(f => { if (f && String(f).trim() !== '') hasData = true; });
     if (array && array.length > 0) hasData = true;
-    if (hasData) { block.classList.remove('is-empty'); block.style.display = 'block'; }
-    else { block.classList.add('is-empty'); block.style.display = 'none'; }
+    if (hasData) block.classList.remove('is-empty');
+    else block.classList.add('is-empty');
+    if (!isTabPanel) block.style.display = hasData ? 'block' : 'none';
+}
+
+// ============================================================
+// ВКЛАДКИ КАРТОЧКИ КНИГИ (Впечатления / Трекер / Сюжет / Персонажи / Цитаты / Термины)
+// ============================================================
+function switchDetailsTab(tabId) {
+    _activeDetailsTab = tabId;
+    document.querySelectorAll('#details-tabs .details-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === tabId);
+    });
+    applyDetailsTabVisibility();
+}
+
+function applyDetailsTabVisibility() {
+    document.querySelectorAll('#details-tab-panels .tab-panel').forEach(panel => {
+        panel.style.display = (panel.dataset.panel === _activeDetailsTab) ? 'block' : 'none';
+    });
 }
 
 async function saveDetails() {
@@ -366,19 +395,58 @@ function renderImpressionsList(items) {
                 <div style="font-size:11px; color:#888; margin-bottom:4px;">${escapeHtml(formatDateRu(imp.date || ''))}</div>
                 <div class="detail-list-item-desc">${escapeHtml(imp.text || '')}</div>
             </div>
-            <button class="detail-list-item-delete" onclick="removeImpression(${idx})" title="Удалить">
-                <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-            </button>`;
+            <div class="detail-list-item-actions">
+                <button class="detail-list-item-edit" onclick="editImpression(${idx})" title="Редактировать">
+                    <svg viewBox="0 0 24 24"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>
+                </button>
+                <button class="detail-list-item-delete" onclick="removeImpression(${idx})" title="Удалить">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                </button>
+            </div>`;
         list.appendChild(div);
     });
 }
 
 function openAddImpressionModalFromDetails() {
     if (!state.editContext.detailTarget) return;
-    state.impressionContext = { type: 'details' };
+    state.impressionContext = { type: 'details', editIndex: null };
+    document.getElementById('impression-modal-title').textContent = 'Добавить впечатление';
     document.getElementById('imp-modal-book-title').textContent = state.editContext.detailTarget.book.title || '';
     document.getElementById('imp-modal-text').value = '';
     document.getElementById('add-impression-modal').style.display = 'flex';
+}
+
+function editImpression(idx) {
+    const target = state.editContext.detailTarget;
+    if (!target) return;
+    const book = target.book;
+    const impressions = Array.isArray(book.impressions) ? book.impressions : [];
+    if (!impressions[idx]) return;
+    state.impressionContext = { type: 'details', editIndex: idx };
+    document.getElementById('impression-modal-title').textContent = 'Редактировать впечатление';
+    document.getElementById('imp-modal-book-title').textContent = book.title || '';
+    document.getElementById('imp-modal-text').value = impressions[idx].text || '';
+    document.getElementById('add-impression-modal').style.display = 'flex';
+}
+
+// Сохраняет обновлённую книгу карточки: либо в библиотеку, либо в список желаний.
+// Используется всеми операциями над списками (впечатления, персонажи, цитаты, термины).
+async function persistDetailBook(target, updated) {
+    if (target.source === 'library') {
+        await db.books.put(updated);
+        await syncLibraryFromDb();
+    } else {
+        const lists = await getWishlists();
+        for (const list of lists) {
+            let found = false;
+            list.books = (list.books || []).map(b => { if (b.id === updated.id) { found = true; return updated; } return b; });
+            list.completed = (list.completed || []).map(b => { if (b.id === updated.id) { found = true; return updated; } return b; });
+            if (found) { await db.wishlists.put({ ...list, updatedAt: Date.now() }); break; }
+        }
+        await syncWishlistFromDb();
+    }
+    target.book = updated;
+    if (typeof syncAll === 'function') syncAll();
 }
 
 async function saveImpressionFromDetails(text) {
@@ -386,22 +454,12 @@ async function saveImpressionFromDetails(text) {
     if (!target) return;
     const book = target.book;
     const impressions = Array.isArray(book.impressions) ? [...book.impressions] : [];
-    impressions.push({ text, date: getTodayIso() });
+    const editIndex = state.impressionContext ? state.impressionContext.editIndex : null;
+    if (editIndex != null && impressions[editIndex]) impressions[editIndex] = { ...impressions[editIndex], text };
+    else impressions.push({ text, date: getTodayIso() });
     const updated = { ...book, impressions, updatedAt: Date.now() };
-    if (target.source === 'library') { await db.books.put(updated); await syncLibraryFromDb(); }
-    else {
-        const lists = await getWishlists();
-        for (const list of lists) {
-            let found = false;
-            list.books = (list.books || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            list.completed = (list.completed || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            if (found) { await db.wishlists.put({...list, updatedAt: Date.now()}); break; }
-        }
-        await syncWishlistFromDb();
-    }
-    target.book = updated;
+    await persistDetailBook(target, updated);
     await refreshDetailsView();
-    if (typeof syncAll === 'function') syncAll();
 }
 
 async function removeImpression(idx) {
@@ -411,20 +469,8 @@ async function removeImpression(idx) {
     const impressions = Array.isArray(book.impressions) ? [...book.impressions] : [];
     impressions.splice(idx, 1);
     const updated = { ...book, impressions, updatedAt: Date.now() };
-    if (target.source === 'library') { await db.books.put(updated); await syncLibraryFromDb(); }
-    else {
-        const lists = await getWishlists();
-        for (const list of lists) {
-            let found = false;
-            list.books = (list.books || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            list.completed = (list.completed || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            if (found) { await db.wishlists.put({...list, updatedAt: Date.now()}); break; }
-        }
-        await syncWishlistFromDb();
-    }
-    target.book = updated;
+    await persistDetailBook(target, updated);
     await refreshDetailsView();
-    if (typeof syncAll === 'function') syncAll();
 }
 
 function renderCharactersList(items) {
@@ -441,14 +487,41 @@ function renderCharactersList(items) {
                 <div class="detail-list-item-title">${escapeHtml(ch.name || '')}</div>
                 <div class="detail-list-item-role">${escapeHtml(ch.role || '')}</div>
             </div>
-            <button class="detail-list-item-delete" onclick="removeCharacter(${idx})" title="Удалить">
-                <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-            </button>`;
+            <div class="detail-list-item-actions">
+                <button class="detail-list-item-edit" onclick="editCharacter(${idx})" title="Редактировать">
+                    <svg viewBox="0 0 24 24"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>
+                </button>
+                <button class="detail-list-item-delete" onclick="removeCharacter(${idx})" title="Удалить">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                </button>
+            </div>`;
         list.appendChild(div);
     });
 }
 
-function openCharacterModal() { document.getElementById('char-name').value = ''; document.getElementById('char-role').value = 'Главный герой'; document.getElementById('char-image').value = ''; document.getElementById('character-modal').style.display = 'flex'; }
+function openCharacterModal() {
+    _editingCharacterIndex = null;
+    document.getElementById('character-modal-title').textContent = 'Добавить персонажа';
+    document.getElementById('char-name').value = '';
+    document.getElementById('char-role').value = 'Главный герой';
+    document.getElementById('char-image').value = '';
+    document.getElementById('character-modal').style.display = 'flex';
+}
+
+function editCharacter(idx) {
+    const target = state.editContext.detailTarget;
+    const book = target ? target.book : null;
+    const characters = book && Array.isArray(book.characters) ? book.characters : [];
+    if (!characters[idx]) return;
+    const ch = characters[idx];
+    _editingCharacterIndex = idx;
+    document.getElementById('character-modal-title').textContent = 'Редактировать персонажа';
+    document.getElementById('char-name').value = ch.name || '';
+    document.getElementById('char-role').value = ch.role || 'Главный герой';
+    document.getElementById('char-image').value = ch.image || '';
+    document.getElementById('character-modal').style.display = 'flex';
+}
+
 function closeCharacterModal() { document.getElementById('character-modal').style.display = 'none'; }
 
 async function saveCharacter() {
@@ -458,21 +531,14 @@ async function saveCharacter() {
     if (!name) return;
     const book = target.book;
     const characters = Array.isArray(book.characters) ? [...book.characters] : [];
-    characters.push({ name, role: document.getElementById('char-role').value, image: document.getElementById('char-image').value.trim() });
+    const characterItem = { name, role: document.getElementById('char-role').value, image: document.getElementById('char-image').value.trim() };
+    if (_editingCharacterIndex != null && characters[_editingCharacterIndex]) characters[_editingCharacterIndex] = characterItem;
+    else characters.push(characterItem);
+    _editingCharacterIndex = null;
     const updated = { ...book, characters, updatedAt: Date.now() };
-    if (target.source === 'library') { await db.books.put(updated); await syncLibraryFromDb(); }
-    else {
-        const lists = await getWishlists();
-        for (const list of lists) {
-            let found = false;
-            list.books = (list.books || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            list.completed = (list.completed || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            if (found) { await db.wishlists.put({...list, updatedAt: Date.now()}); break; }
-        }
-        await syncWishlistFromDb();
-    }
-    target.book = updated; closeCharacterModal(); await refreshDetailsView();
-    if (typeof syncAll === 'function') syncAll();
+    await persistDetailBook(target, updated);
+    closeCharacterModal();
+    await refreshDetailsView();
 }
 
 async function removeCharacter(idx) {
@@ -482,19 +548,8 @@ async function removeCharacter(idx) {
     const characters = Array.isArray(book.characters) ? [...book.characters] : [];
     characters.splice(idx, 1);
     const updated = { ...book, characters, updatedAt: Date.now() };
-    if (target.source === 'library') { await db.books.put(updated); await syncLibraryFromDb(); }
-    else {
-        const lists = await getWishlists();
-        for (const list of lists) {
-            let found = false;
-            list.books = (list.books || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            list.completed = (list.completed || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            if (found) { await db.wishlists.put({...list, updatedAt: Date.now()}); break; }
-        }
-        await syncWishlistFromDb();
-    }
-    target.book = updated; await refreshDetailsView();
-    if (typeof syncAll === 'function') syncAll();
+    await persistDetailBook(target, updated);
+    await refreshDetailsView();
 }
 
 function renderQuotesList(items) {
@@ -509,14 +564,36 @@ function renderQuotesList(items) {
                 <div style="font-size:11px; color:#888; margin-bottom:4px;">${escapeHtml(formatDateRu(q.date || ''))}</div>
                 <div class="detail-list-item-desc" style="font-style:italic; font-family:'Playfair Display',serif;">«${escapeHtml(q.text || '')}»</div>
             </div>
-            <button class="detail-list-item-delete" onclick="removeQuote(${idx})" title="Удалить">
-                <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-            </button>`;
+            <div class="detail-list-item-actions">
+                <button class="detail-list-item-edit" onclick="editQuote(${idx})" title="Редактировать">
+                    <svg viewBox="0 0 24 24"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>
+                </button>
+                <button class="detail-list-item-delete" onclick="removeQuote(${idx})" title="Удалить">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                </button>
+            </div>`;
         list.appendChild(div);
     });
 }
 
-function openQuoteModal() { document.getElementById('quote-text').value = ''; document.getElementById('quote-modal').style.display = 'flex'; }
+function openQuoteModal() {
+    _editingQuoteIndex = null;
+    document.getElementById('quote-modal-title').textContent = 'Добавить цитату';
+    document.getElementById('quote-text').value = '';
+    document.getElementById('quote-modal').style.display = 'flex';
+}
+
+function editQuote(idx) {
+    const target = state.editContext.detailTarget;
+    const book = target ? target.book : null;
+    const quotes = book && Array.isArray(book.quotes) ? book.quotes : [];
+    if (!quotes[idx]) return;
+    _editingQuoteIndex = idx;
+    document.getElementById('quote-modal-title').textContent = 'Редактировать цитату';
+    document.getElementById('quote-text').value = quotes[idx].text || '';
+    document.getElementById('quote-modal').style.display = 'flex';
+}
+
 function closeQuoteModal() { document.getElementById('quote-modal').style.display = 'none'; }
 
 async function saveQuote() {
@@ -526,21 +603,13 @@ async function saveQuote() {
     if (!text) return;
     const book = target.book;
     const quotes = Array.isArray(book.quotes) ? [...book.quotes] : [];
-    quotes.push({ text, date: getTodayIso() });
+    if (_editingQuoteIndex != null && quotes[_editingQuoteIndex]) quotes[_editingQuoteIndex] = { ...quotes[_editingQuoteIndex], text };
+    else quotes.push({ text, date: getTodayIso() });
+    _editingQuoteIndex = null;
     const updated = { ...book, quotes, updatedAt: Date.now() };
-    if (target.source === 'library') { await db.books.put(updated); await syncLibraryFromDb(); }
-    else {
-        const lists = await getWishlists();
-        for (const list of lists) {
-            let found = false;
-            list.books = (list.books || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            list.completed = (list.completed || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            if (found) { await db.wishlists.put({...list, updatedAt: Date.now()}); break; }
-        }
-        await syncWishlistFromDb();
-    }
-    target.book = updated; closeQuoteModal(); await refreshDetailsView();
-    if (typeof syncAll === 'function') syncAll();
+    await persistDetailBook(target, updated);
+    closeQuoteModal();
+    await refreshDetailsView();
 }
 
 async function removeQuote(idx) {
@@ -550,19 +619,8 @@ async function removeQuote(idx) {
     const quotes = Array.isArray(book.quotes) ? [...book.quotes] : [];
     quotes.splice(idx, 1);
     const updated = { ...book, quotes, updatedAt: Date.now() };
-    if (target.source === 'library') { await db.books.put(updated); await syncLibraryFromDb(); }
-    else {
-        const lists = await getWishlists();
-        for (const list of lists) {
-            let found = false;
-            list.books = (list.books || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            list.completed = (list.completed || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            if (found) { await db.wishlists.put({...list, updatedAt: Date.now()}); break; }
-        }
-        await syncWishlistFromDb();
-    }
-    target.book = updated; await refreshDetailsView();
-    if (typeof syncAll === 'function') syncAll();
+    await persistDetailBook(target, updated);
+    await refreshDetailsView();
 }
 
 function renderTermsList(items) {
@@ -577,14 +635,38 @@ function renderTermsList(items) {
                 <div class="detail-list-item-title">${escapeHtml(t.name || '')}</div>
                 <div class="detail-list-item-desc">${escapeHtml(t.def || '')}</div>
             </div>
-            <button class="detail-list-item-delete" onclick="removeTerm(${idx})" title="Удалить">
-                <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-            </button>`;
+            <div class="detail-list-item-actions">
+                <button class="detail-list-item-edit" onclick="editTerm(${idx})" title="Редактировать">
+                    <svg viewBox="0 0 24 24"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>
+                </button>
+                <button class="detail-list-item-delete" onclick="removeTerm(${idx})" title="Удалить">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                </button>
+            </div>`;
         list.appendChild(div);
     });
 }
 
-function openTermModal() { document.getElementById('term-name').value = ''; document.getElementById('term-def').value = ''; document.getElementById('term-modal').style.display = 'flex'; }
+function openTermModal() {
+    _editingTermIndex = null;
+    document.getElementById('term-modal-title').textContent = 'Добавить термин';
+    document.getElementById('term-name').value = '';
+    document.getElementById('term-def').value = '';
+    document.getElementById('term-modal').style.display = 'flex';
+}
+
+function editTerm(idx) {
+    const target = state.editContext.detailTarget;
+    const book = target ? target.book : null;
+    const terms = book && Array.isArray(book.terms) ? book.terms : [];
+    if (!terms[idx]) return;
+    _editingTermIndex = idx;
+    document.getElementById('term-modal-title').textContent = 'Редактировать термин';
+    document.getElementById('term-name').value = terms[idx].name || '';
+    document.getElementById('term-def').value = terms[idx].def || '';
+    document.getElementById('term-modal').style.display = 'flex';
+}
+
 function closeTermModal() { document.getElementById('term-modal').style.display = 'none'; }
 
 async function saveTerm() {
@@ -595,21 +677,13 @@ async function saveTerm() {
     if (!name) return;
     const book = target.book;
     const terms = Array.isArray(book.terms) ? [...book.terms] : [];
-    terms.push({ name, def });
+    if (_editingTermIndex != null && terms[_editingTermIndex]) terms[_editingTermIndex] = { name, def };
+    else terms.push({ name, def });
+    _editingTermIndex = null;
     const updated = { ...book, terms, updatedAt: Date.now() };
-    if (target.source === 'library') { await db.books.put(updated); await syncLibraryFromDb(); }
-    else {
-        const lists = await getWishlists();
-        for (const list of lists) {
-            let found = false;
-            list.books = (list.books || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            list.completed = (list.completed || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            if (found) { await db.wishlists.put({...list, updatedAt: Date.now()}); break; }
-        }
-        await syncWishlistFromDb();
-    }
-    target.book = updated; closeTermModal(); await refreshDetailsView();
-    if (typeof syncAll === 'function') syncAll();
+    await persistDetailBook(target, updated);
+    closeTermModal();
+    await refreshDetailsView();
 }
 
 async function removeTerm(idx) {
@@ -619,19 +693,8 @@ async function removeTerm(idx) {
     const terms = Array.isArray(book.terms) ? [...book.terms] : [];
     terms.splice(idx, 1);
     const updated = { ...book, terms, updatedAt: Date.now() };
-    if (target.source === 'library') { await db.books.put(updated); await syncLibraryFromDb(); }
-    else {
-        const lists = await getWishlists();
-        for (const list of lists) {
-            let found = false;
-            list.books = (list.books || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            list.completed = (list.completed || []).map(b => { if (b.id === book.id) { found = true; return updated; } return b; });
-            if (found) { await db.wishlists.put({...list, updatedAt: Date.now()}); break; }
-        }
-        await syncWishlistFromDb();
-    }
-    target.book = updated; await refreshDetailsView();
-    if (typeof syncAll === 'function') syncAll();
+    await persistDetailBook(target, updated);
+    await refreshDetailsView();
 }
 
 async function autoFillBookInfo() {

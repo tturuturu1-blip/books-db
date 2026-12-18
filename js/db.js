@@ -83,12 +83,6 @@ async function getBooksByCabinet(cabinet) {
     const books = await db.books.where('cabinet').equals(cabinet).toArray();
     return books.sort((a, b) => a.slot - b.slot);
 }
-async function getCabinetGrid(cabinet) {
-    const books = await getBooksByCabinet(cabinet);
-    const grid = new Array(TOTAL_SLOTS).fill(null);
-    books.forEach(b => { if (b.slot >= 0 && b.slot < TOTAL_SLOTS) grid[b.slot] = b; });
-    return grid;
-}
 async function getBookById(id) { return id ? await db.books.get(id) : null; }
 
 async function saveBookRecord(book) {
