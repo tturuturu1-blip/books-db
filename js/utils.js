@@ -10,11 +10,11 @@
 function escapeHtml(str) {
     if (str == null) return '';
     return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+        .replace(/&/g, '\x26amp;')
+        .replace(/</g, '\x26lt;')
+        .replace(/>/g, '\x26gt;')
+        .replace(/"/g, '\x26quot;')
+        .replace(/'/g, '\x26#39;');
 }
 
 /**
@@ -32,48 +32,6 @@ function debounce(fn, ms = 200, immediate = false) {
             if (!immediate) fn.apply(this, args);
         }, ms);
         if (callNow) fn.apply(this, args);
-    };
-}
-
-/**
- * Ограничивает частоту вызова функции (не чаще, чем раз в ms мс).
- * Полезно для кнопок, где важно не пропустить первое нажатие.
- */
-function throttle(fn, ms = 100) {
-    let lastCall = 0;
-    let timer = null;
-    return function (...args) {
-        const now = Date.now();
-        const remaining = ms - (now - lastCall);
-        if (remaining <= 0) {
-            if (timer) { clearTimeout(timer); timer = null; }
-            lastCall = now;
-            fn.apply(this, args);
-        } else if (!timer) {
-            timer = setTimeout(() => {
-                lastCall = Date.now();
-                timer = null;
-                fn.apply(this, args);
-            }, remaining);
-        }
-    };
-}
-
-/**
- * Ограничивает вызов функции до одного раза за кадр (обычно 60 раз в секунду).
- * Идеален для обработки прокрутки/изменения размера окна.
- */
-function rafThrottle(fn) {
-    let scheduled = false;
-    let lastArgs = null;
-    return function (...args) {
-        lastArgs = args;
-        if (scheduled) return;
-        scheduled = true;
-        requestAnimationFrame(() => {
-            scheduled = false;
-            fn.apply(this, lastArgs);
-        });
     };
 }
 
@@ -191,7 +149,6 @@ function isImageUrl(str) {
  * Обновляет URL-хэш при навигации.
  * Использует pushState — это позволяет кнопке «Назад» в браузере
  * возвращать пользователя на предыдущий экран приложения.
- * ⚠️ В app.js нужно добавить обработчик window.addEventListener('popstate', ...)
  */
 function updateUrlHash(pageId) {
     try {
@@ -261,78 +218,6 @@ function resolveConfirm(result) {
         _confirmResolve(result);
         _confirmResolve = null;
     }
-}
-
-/**
- * Обрезает текст до maxLength символов, добавляя суффикс.
- */
-function truncateText(text, maxLength = 15, suffix = '...') {
-    if (!text) return '';
-    const str = String(text);
-    if (str.length <= maxLength) return str;
-    return str.substring(0, maxLength).trim() + suffix;
-}
-
-/**
- * Возвращает случайный «книжный» цвет из палитры.
- * Используется, когда пользователь не выбрал цвет корешка.
- */
-function getRandomBookColor() {
-    const colors = [
-        '#fcfaf5', '#e8d8c8', '#d4c4b0', '#c8b8a4',
-        '#a8d8d0', '#b8c8e0', '#e0c8d8', '#f0e0c8',
-        '#c8e0d8', '#e0d8f0', '#f0d8d8', '#d8e0c8'
-    ];
-    return colors[Math.floor(Math.random() * colors.length)];
-}
-
-/**
- * Форматирует число с разделителями разрядов.
- * 1000 → "1 000", 1000000 → "1 000 000".
- */
-function formatNumber(num) {
-    const n = Number(num);
-    if (!isFinite(n)) return '0';
-    try {
-        return n.toLocaleString('ru-RU');
-    } catch (_) {
-        return String(n);
-    }
-}
-
-/**
- * Копирует текст в буфер обмена.
- * Использует современный API, с fallback на execCommand для старых браузеров.
- * Возвращает true при успехе.
- */
-async function copyToClipboard(text) {
-    try {
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-            await navigator.clipboard.writeText(text);
-            return true;
-        }
-        // Fallback для старых браузеров
-        const textarea = document.createElement('textarea');
-        textarea.value = text;
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        document.body.appendChild(textarea);
-        textarea.select();
-        const success = document.execCommand('copy');
-        document.body.removeChild(textarea);
-        return success;
-    } catch (err) {
-        console.error('Копирование не удалось:', err);
-        return false;
-    }
-}
-
-/**
- * Простой асинхронный «сон».
- * Использование: await sleep(500); — подождёт полсекунды.
- */
-function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 /**
