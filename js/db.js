@@ -11,6 +11,7 @@ const SHELVES_PER_CABINET = 4;
 const SLOTS_PER_SHELF = 7;
 const TOTAL_SLOTS = SHELVES_PER_CABINET * SLOTS_PER_SHELF; // 28
 
+const LEGACY_STORAGE_KEY = 'readingDiaryData_v7';
 const MIGRATION_KEY = 'migrated_v1';
 const EMERGENCY_BACKUP_KEY = 'emergency_backup_v1';
 
@@ -78,6 +79,17 @@ db.version(4).stores({
 // КНИГИ (без изменений)
 // ============================================================
 async function getAllBooks() { return await db.books.toArray(); }
+async function getBooksByCabinet(cabinet) {
+    const books = await db.books.where('cabinet').equals(cabinet).toArray();
+    return books.sort((a, b) => a.slot - b.slot);
+}
+async function getCabinetGrid(cabinet) {
+    const books = await getBooksByCabinet(cabinet);
+    const grid = new Array(TOTAL_SLOTS).fill(null);
+    books.forEach(b => { if (b.slot >= 0 && b.slot < TOTAL_SLOTS) grid[b.slot] = b; });
+    return grid;
+}
+async function getBookById(id) { return id ? await db.books.get(id) : null; }
 
 async function saveBookRecord(book) {
     if (!book) throw new Error('Нет данных для сохранения');
@@ -86,7 +98,7 @@ async function saveBookRecord(book) {
     if (!book.createdAt) book.createdAt = now;
 
     if (book.id) {
-        await db.books.put(book);
+        await db.books.update(book.id, book);
         return book.id;
     }
     book.id = generateUUID();
@@ -95,6 +107,22 @@ async function saveBookRecord(book) {
 }
 
 async function deleteBookRecord(id) { await db.books.delete(id); }
+
+async function repairSlots(cabinet) {
+    const books = await getBooksByCabinet(cabinet);
+    const usedSlots = new Set();
+    const toMove = [];
+    for (const book of books) {
+        if (book.slot == null || book.slot < 0 || usedSlots.has(book.slot)) toMove.push(book);
+        else usedSlots.add(book.slot);
+    }
+    for (const book of toMove) {
+        let freeSlot = 0;
+        while (usedSlots.has(freeSlot)) freeSlot++;
+        usedSlots.add(freeSlot);
+        await db.books.update(book.id, { slot: freeSlot, updatedAt: Date.now() });
+    }
+}
 
 // ============================================================
 // КАЛЕНДАРЬ (НОВЫЕ ФУНКЦИИ)
@@ -165,7 +193,7 @@ async function getAllCalendar() {
 async function getCollections() { return db.collections.toArray(); }
 async function saveCollection(collection) {
     collection.updatedAt = Date.now();
-    if (collection.id) { await db.collections.put(collection); return collection.id; }
+    if (collection.id) { await db.collections.update(collection.id, collection); return collection.id; }
     collection.id = generateUUID(); await db.collections.add(collection); return collection.id;
 }
 async function deleteCollection(id) { await db.collections.delete(id); }
@@ -173,7 +201,7 @@ async function deleteCollection(id) { await db.collections.delete(id); }
 async function getWishlists() { return db.wishlists.toArray(); }
 async function saveWishlist(wishlist) {
     wishlist.updatedAt = Date.now();
-    if (wishlist.id) { await db.wishlists.put(wishlist); return wishlist.id; }
+    if (wishlist.id) { await db.wishlists.update(wishlist.id, wishlist); return wishlist.id; }
     wishlist.id = generateUUID(); await db.wishlists.add(wishlist); return wishlist.id;
 }
 async function deleteWishlist(id) { await db.wishlists.delete(id); }
