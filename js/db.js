@@ -96,13 +96,11 @@ async function saveBookRecord(book) {
     const now = Date.now();
     book.updatedAt = now;
     if (!book.createdAt) book.createdAt = now;
-
-    if (book.id) {
-        await db.books.update(book.id, book);
-        return book.id;
-    }
-    book.id = generateUUID();
-    await db.books.add(book);
+    if (!book.id) book.id = generateUUID();
+    // put() вставляет новую запись или заменяет существующую по первичному ключу id.
+    // Раньше использовался update(), который для новой книги (с уже сгенерированным id)
+    // ничего не делал — из-за этого добавленные книги не сохранялись.
+    await db.books.put(book);
     return book.id;
 }
 

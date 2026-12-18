@@ -292,4 +292,17 @@ async function syncSettings(userId) {
     await supabaseClient.from('user_settings').upsert({ user_id: userId, goal_books: goal, theme: theme }, { onConflict: 'user_id' });
 }
 
+// Удаляет книгу из облака. Нужно вызывать вместе с локальным удалением,
+// иначе syncBooks() снова скачает книгу из Supabase и она появится в шкафу.
+async function deleteBookFromCloud(id) {
+    if (!id) return;
+    if (typeof currentUser === 'undefined' || !currentUser || !navigator.onLine) return;
+    try {
+        const { error } = await supabaseClient.from('books').delete().eq('id', id).eq('user_id', currentUser.id);
+        if (error) console.warn('Не удалось удалить книгу из облака:', error.message);
+    } catch (e) {
+        console.warn('Ошибка удаления книги из облака:', e);
+    }
+}
+
 window.addEventListener('online', () => { if (typeof syncAll === 'function') syncAll(); });

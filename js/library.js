@@ -8,6 +8,8 @@ let draggedItem = null;
 let tempSpineImage = '';
 
 async function renderLibrary() {
+    initLibraryFab();
+    updateLibraryFabVisibility();
     if (state.libraryViewMode === 'grid') {
         document.getElementById('cabinets-container').style.display = 'none';
         document.getElementById('grid-view-container').classList.add('active');
@@ -17,6 +19,7 @@ async function renderLibrary() {
         document.getElementById('grid-view-container').classList.remove('active');
         renderShelvesView();
     }
+    updateAllBookSelections();
 }
 
 function renderShelvesView() {
@@ -30,6 +33,7 @@ function renderShelvesView() {
         for (let c = 0; c < subCabinetsCount; c++) {
             const cabinetDiv = document.createElement('div');
             cabinetDiv.className = 'cabinet';
+            cabinetDiv.dataset.cabinet = cab;
 
             const labelDiv = document.createElement('div');
             labelDiv.className = 'cabinet-label';
@@ -133,10 +137,20 @@ function renderShelvesView() {
         const slot = parseInt(bookDiv.dataset.slot);
         const isEmpty = bookDiv.classList.contains('empty');
         
+        // Закрываем меню плавающей кнопки при взаимодействии с книгами
+        closeLibraryFabMenu();
+
+        // Режим выбора книг: клик по книге переключает её выбор (во всех шкафах)
+        if (shelfSelectionMode) {
+            if (!isEmpty) toggleBookSelection(bookDiv);
+            return;
+        }
+        
         if (isEmpty) {
             openBookModal(cab, slot, true, false);
         } else {
-            openContextMenu(e, cab, slot);
+            // Клик по книге — сразу переходим на страницу с информацией о книге
+            if (typeof openDetails === 'function') openDetails(cab, slot);
         }
     };
 
@@ -158,6 +172,188 @@ function renderShelvesView() {
         e.preventDefault();
         handleDrop(e, bookDiv.dataset.cabinet, parseInt(bookDiv.dataset.slot));
     });
+}
+
+// ============================================================
+// РЕЖИМ ВЫБОРА КНИГ (перемещение / удаление во всех шкафах)
+// ============================================================
+let shelfSelectionMode = null; // { action: 'move'|'delete', targetCabinet, selected: Set }
+let libraryFabMenuOpen = false;
+
+// --- Плавающая кнопка редактирования библиотеки ---
+function initLibraryFab() {
+    const fab = document.getElementById('library-edit-fab');
+    if (!fab || fab.dataset.bound === '1') return;
+    fab.dataset.bound = '1';
+    fab.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-fab]');
+        if (!btn) return;
+        e.stopPropagation();
+        handleLibraryFabClick(btn.dataset.fab);
+    });
+}
+
+function updateLibraryFabVisibility() {
+    const fab = document.getElementById('library-edit-fab');
+    if (!fab) return;
+    const show = state.currentPage === 'library';
+    fab.classList.toggle('hidden', !show);
+}
+
+function handleLibraryFabClick(action) {
+    if (action === 'edit') { toggleLibraryFabMenu(); return; }
+    if (shelfSelectionMode) {
+        if (action === 'move-confirm') performShelfMove();
+        else if (action === 'delete-confirm') performShelfDelete();
+        else if (action === 'cancel') cancelShelfSelection();
+        return;
+    }
+    if (action === 'move') openShelfMoveModal();
+    else if (action === 'delete') startShelfSelection('delete', null);
+}
+
+function toggleLibraryFabMenu() {
+    if (shelfSelectionMode) return;
+    libraryFabMenuOpen = !libraryFabMenuOpen;
+    updateLibraryFabUI();
+}
+
+function closeLibraryFabMenu() {
+    if (!libraryFabMenuOpen) return;
+    libraryFabMenuOpen = false;
+    updateLibraryFabUI();
+}
+
+function updateLibraryFabUI() {
+    const fab = document.getElementById('library-edit-fab');
+    if (!fab) return;
+    const sel = shelfSelectionMode;
+    fab.classList.toggle('fab-menu-open', !sel && libraryFabMenuOpen);
+    fab.classList.toggle('fab-selection-move', !!sel && sel.action === 'move');
+    fab.classList.toggle('fab-selection-delete', !!sel && sel.action === 'delete');
+}
+
+// --- Выбор целевого шкафа для перемещения ---
+function openShelfMoveModal() {
+    closeLibraryFabMenu();
+    const options = document.getElementById('shelf-move-options');
+    if (!options) return;
+    options.innerHTML = '';
+    CABINETS.forEach(cab => {
+        const btn = document.createElement('button');
+        btn.className = 'btn-save';
+        btn.textContent = CABINET_LABELS[cab];
+        btn.onclick = () => selectShelfMoveTarget(cab);
+        options.appendChild(btn);
+    });
+    document.getElementById('shelf-move-modal').style.display = 'flex';
+}
+
+function closeShelfMoveModal() {
+    const modal = document.getElementById('shelf-move-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+function selectShelfMoveTarget(targetCabinet) {
+    closeShelfMoveModal();
+    startShelfSelection('move', targetCabinet);
+}
+
+// --- Режим выбора книг во всех шкафах ---
+function startShelfSelection(action, targetCabinet) {
+    shelfSelectionMode = { action, targetCabinet: targetCabinet || null, selected: new Set() };
+    libraryFabMenuOpen = false;
+    setShelfSelectionUI();
+    updateAllBookSelections();
+    if (action === 'move') showToast('Выберите книги во всех шкафах и нажмите кнопку перемещения', 'info');
+    else showToast('Выберите книги во всех шкафах и нажмите кнопку удаления', 'info');
+}
+
+function cancelShelfSelection() {
+    shelfSelectionMode = null;
+    setShelfSelectionUI();
+    updateAllBookSelections();
+}
+
+function setShelfSelectionUI() {
+    const active = !!shelfSelectionMode;
+    document.body.classList.toggle('library-selection-active', active);
+    updateLibraryFabUI();
+}
+
+function toggleBookSelection(bookDiv) {
+    if (!shelfSelectionMode) return;
+    const bookId = bookDiv.dataset.bookId;
+    if (!bookId) return;
+    if (shelfSelectionMode.selected.has(bookId)) shelfSelectionMode.selected.delete(bookId);
+    else shelfSelectionMode.selected.add(bookId);
+    updateAllBookSelections();
+}
+
+function updateAllBookSelections() {
+    const selected = shelfSelectionMode ? shelfSelectionMode.selected : new Set();
+    document.querySelectorAll('.book.filled, .grid-book-item').forEach(el => {
+        const cb = el.querySelector('.book-select-checkbox');
+        if (!cb) return;
+        cb.classList.toggle('checked', selected.has(el.dataset.bookId));
+    });
+}
+
+async function performShelfMove() {
+    if (!shelfSelectionMode || shelfSelectionMode.action !== 'move') return;
+    const { targetCabinet, selected } = shelfSelectionMode;
+    const ids = Array.from(selected);
+    if (!targetCabinet) return;
+    if (ids.length === 0) { showToast('Выберите хотя бы одну книгу', 'error'); return; }
+
+    try {
+        const targetBooks = await db.books.where('cabinet').equals(targetCabinet).toArray();
+        const usedSlots = new Set(targetBooks.map(b => b.slot));
+        const freeSlots = [];
+        let s = 0;
+        while (freeSlots.length < ids.length) {
+            if (!usedSlots.has(s)) freeSlots.push(s);
+            s++;
+        }
+        await db.transaction('rw', db.books, async () => {
+            for (let i = 0; i < ids.length; i++) {
+                await db.books.update(ids[i], { cabinet: targetCabinet, slot: freeSlots[i], updatedAt: Date.now() });
+            }
+        });
+        await syncLibraryFromDb();
+        invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
+        cancelShelfSelection();
+        await renderLibrary();
+        if (typeof syncAll === 'function') syncAll();
+        showToast('Книги перемещены', 'success');
+    } catch (err) {
+        showToast('Не удалось переместить: ' + err.message, 'error');
+    }
+}
+
+async function performShelfDelete() {
+    if (!shelfSelectionMode || shelfSelectionMode.action !== 'delete') return;
+    const ids = Array.from(shelfSelectionMode.selected);
+    if (ids.length === 0) { showToast('Выберите хотя бы одну книгу', 'error'); return; }
+    if (!await showConfirm('Удалить книги', `Удалить выбранные книги (${ids.length}) навсегда?`)) return;
+
+    try {
+        await db.transaction('rw', db.books, async () => {
+            for (const id of ids) await db.books.delete(id);
+        });
+        // Удаляем и из облака, иначе синхронизация вернёт книги обратно
+        if (typeof deleteBookFromCloud === 'function') {
+            for (const id of ids) await deleteBookFromCloud(id);
+        }
+        await syncLibraryFromDb();
+        invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
+        cancelShelfSelection();
+        await renderLibrary();
+        if (typeof syncAll === 'function') syncAll();
+        showToast('Книги удалены', 'success');
+    } catch (err) {
+        showToast('Ошибка удаления: ' + err.message, 'error');
+    }
 }
 
 function createBookElement(cabinet, slot, heightClass, bookData) {
@@ -213,6 +409,12 @@ function createBookElement(cabinet, slot, heightClass, bookData) {
             bookDiv.appendChild(contentDiv);
         }
         bookDiv.title = `${book.title || ''} — ${book.author || ''}`;
+        bookDiv.dataset.bookId = book.id || '';
+
+        const checkbox = document.createElement('div');
+        checkbox.className = 'book-select-checkbox';
+        checkbox.dataset.bookId = book.id || '';
+        bookDiv.appendChild(checkbox);
     } else {
         bookDiv.classList.add('empty');
     }
@@ -253,8 +455,13 @@ function renderGridView() {
             books.forEach(book => {
                 const itemDiv = document.createElement('div');
                 itemDiv.className = 'grid-book-item';
+                itemDiv.dataset.bookId = book.id || '';
                 const realIndex = state.library[cab].indexOf(book);
-                itemDiv.onclick = (e) => { e.stopPropagation(); openContextMenu(e, cab, realIndex); };
+                itemDiv.onclick = (e) => {
+                    e.stopPropagation();
+                    if (shelfSelectionMode) { toggleBookSelection(itemDiv); return; }
+                    if (typeof openDetails === 'function') openDetails(cab, realIndex);
+                };
 
                 let coverHtml;
                 if (book.cover) {
@@ -266,6 +473,12 @@ function renderGridView() {
                     </div>`;
                 }
                 itemDiv.innerHTML = `${coverHtml}<div class="grid-book-title">${escapeHtml(book.title)}</div>`;
+
+                const checkbox = document.createElement('div');
+                checkbox.className = 'book-select-checkbox';
+                checkbox.dataset.bookId = book.id || '';
+                itemDiv.appendChild(checkbox);
+
                 wrapper.appendChild(itemDiv);
             });
         }
@@ -333,6 +546,7 @@ async function ctxDelete() {
     
     try {
         await deleteBookRecord(book.id);
+        if (typeof deleteBookFromCloud === 'function') await deleteBookFromCloud(book.id);
         await syncLibraryFromDb();
         invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
         await renderLibrary();

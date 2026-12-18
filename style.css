@@ -748,6 +748,7 @@ body.dark-theme .book.empty::after { color: rgba(255,255,255,0.3); }
     transition: transform 0.2s;
     flex: 0 0 90px;
     scroll-snap-align: start;
+    position: relative;
 }
 .grid-book-item:hover { transform: translateY(-5px); }
 .grid-book-cover {
@@ -759,7 +760,7 @@ body.dark-theme .book.empty::after { color: rgba(255,255,255,0.3); }
 .grid-book-title {
     font-size: 11px; margin-top: 5px; text-align: center; font-weight: 600;
     overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
-    -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.2;
+    -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.2;
 }
 
 /* ============================================================
@@ -1030,6 +1031,62 @@ body.dark-theme .collection-header, body.dark-theme .wishlist-header { border-co
     .modal { padding: 20px 15px; }
     .charts-grid { grid-template-columns: 1fr; }
     .chart-canvas-wrapper { height: 220px; }
-    .search-container { margin: 0; } 
+    .search-container { margin: 0; }
     .view-toggles-container { top: 15px; right: 15px; }
 }
+
+/* ============================================================
+   ПЛАВАЮЩАЯ КНОПКА РЕДАКТИРОВАНИЯ БИБЛИОТЕКИ
+   ============================================================ */
+#library-edit-fab {
+    position: fixed;
+    right: max(20px, env(safe-area-inset-right));
+    bottom: max(20px, env(safe-area-inset-bottom));
+    z-index: 1500;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+}
+/* Кнопки-иконки (стиль как у кнопок на странице «Мои коллекции») */
+#library-edit-fab .fab-btn { display: none; background: #ffffff; }
+#library-edit-fab .fab-btn:hover {
+    background: var(--ink-color);
+    color: var(--paper-bg);
+}
+#library-edit-fab [data-fab="edit"] { display: flex; }
+/* Открытое меню: «переместить» и «удалить» над кнопкой редактирования */
+#library-edit-fab.fab-menu-open [data-fab="move"],
+#library-edit-fab.fab-menu-open [data-fab="delete"] { display: flex; }
+/* Режим выбора: подтверждение действия + отмена */
+#library-edit-fab.fab-selection-move [data-fab="move-confirm"],
+#library-edit-fab.fab-selection-move [data-fab="cancel"],
+#library-edit-fab.fab-selection-delete [data-fab="delete-confirm"],
+#library-edit-fab.fab-selection-delete [data-fab="cancel"] { display: flex; }
+/* В режиме выбора кнопку редактирования скрываем */
+#library-edit-fab.fab-selection-move [data-fab="edit"],
+#library-edit-fab.fab-selection-delete [data-fab="edit"] { display: none; }
+
+/* Чек-боксы выбора книги (правый верхний угол книги) */
+.book-select-checkbox {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--ink-color);
+    border-radius: 50%;
+    background: var(--paper-bg);
+    z-index: 20;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    line-height: 1;
+    color: #fff;
+    box-sizing: border-box;
+}
+body.library-selection-active .book.filled .book-select-checkbox,
+body.library-selection-active .grid-book-item .book-select-checkbox { display: flex; }
+.book-select-checkbox.checked { background: #28a745; border-color: #28a745; }
+.book-select-checkbox.checked::after { content: '✓'; font-weight: bold; }

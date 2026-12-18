@@ -217,13 +217,23 @@ function generateUUID() {
     });
 }
 
+let _lastToastMessage = null;
+let _lastToastTime = 0;
+
 /**
  * Показывает всплывающее уведомление (тост) внизу экрана.
  * Цвета задаются через CSS-классы .toast-success / .toast-error / .toast-info.
+ * Одинаковые уведомления подряд (в пределах 1 секунды) не дублируются.
  */
 function showToast(message, type = 'info') {
     const container = document.getElementById('toast-container');
     if (!container) return;
+
+    // Защита от дублирования одинаковых уведомлений подряд
+    const now = Date.now();
+    if (message === _lastToastMessage && now - _lastToastTime < 1000) return;
+    _lastToastMessage = message;
+    _lastToastTime = now;
 
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;

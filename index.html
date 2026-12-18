@@ -442,6 +442,28 @@
                     <div class="detail-list" id="terms-list"></div>
                 </div>
             </div>
+
+            <!-- Плавающая кнопка редактирования библиотеки -->
+            <div id="library-edit-fab" class="hidden">
+                <button type="button" class="icon-btn fab-btn" data-fab="move" title="Переместить">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path></svg>
+                </button>
+                <button type="button" class="icon-btn fab-btn" data-fab="delete" title="Удалить">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                </button>
+                <button type="button" class="icon-btn fab-btn" data-fab="move-confirm" title="Переместить выбранные">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path></svg>
+                </button>
+                <button type="button" class="icon-btn fab-btn" data-fab="delete-confirm" title="Удалить выбранные">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                </button>
+                <button type="button" class="icon-btn fab-btn" data-fab="cancel" title="Отмена">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+                <button type="button" class="icon-btn fab-btn" data-fab="edit" title="Редактировать">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>
+                </button>
+            </div>
         </div>
     </div>
 
@@ -781,6 +803,18 @@
             </div>
             <div class="btn-group" style="justify-content: center; margin-top: 20px;">
                 <button class="btn-cancel" onclick="closeMoveCabinetModal()">Отмена</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="shelf-move-modal">
+        <div class="modal">
+            <button class="modal-close-x" onclick="closeShelfMoveModal()">✕</button>
+            <h2>Переместить в шкаф</h2>
+            <p class="text-center" style="margin-bottom: 20px;">Выберите шкаф, в который нужно переместить выбранные книги:</p>
+            <div id="shelf-move-options" style="display: flex; flex-direction: column; gap: 10px;"></div>
+            <div class="btn-group" style="justify-content: center; margin-top: 20px;">
+                <button class="btn-cancel" onclick="closeShelfMoveModal()">Отмена</button>
             </div>
         </div>
     </div>

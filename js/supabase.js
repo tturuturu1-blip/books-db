@@ -125,6 +125,9 @@ function showAuthError(msg) {
 // УСПЕШНЫЙ ВХОД
 // ============================================================
 async function onAuthSuccess(session) {
+    if (!session || !session.user) return;
+    // Не запускаем повторную инициализацию для того же пользователя
+    if (currentUser && currentUser.id === session.user.id) return;
     currentUser = session.user;
     console.log(`[Auth] Успешный вход: ${currentUser.email}`);
 

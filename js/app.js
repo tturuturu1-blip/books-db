@@ -178,6 +178,12 @@ function handleGlobalClick(e) {
     if (searchDropdown && !e.target.closest('.search-container')) {
         searchDropdown.classList.remove('show');
     }
+
+    // Закрываем меню плавающей кнопки редактирования при клике вне её
+    const fab = document.getElementById('library-edit-fab');
+    if (fab && !fab.contains(e.target) && typeof closeLibraryFabMenu === 'function') {
+        closeLibraryFabMenu();
+    }
 }
 function handleGlobalScroll(e) {
     if (e.target.closest && e.target.closest('.custom-select-options')) return;
@@ -193,6 +199,11 @@ const PAGE_INDEX_MAP = { 'library': 0, 'reading-now': 1, 'calendar': 2, 'stats':
 
 async function navigateTo(pageId) {
     state.currentPage = pageId;
+
+    // Плавающая кнопка редактирования видна только на странице библиотеки (в режиме полок)
+    if (typeof updateLibraryFabVisibility === 'function') updateLibraryFabVisibility();
+    if (pageId !== 'library' && typeof cancelShelfSelection === 'function') cancelShelfSelection();
+
     document.querySelectorAll('.page-content').forEach(el => el.classList.remove('active'));
     const pageEl = document.getElementById('page-' + pageId);
     if (pageEl) pageEl.classList.add('active');
