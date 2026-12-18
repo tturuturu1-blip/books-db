@@ -66,6 +66,15 @@ db.version(3).stores({
     if (newRecords.length) await tx.table('calendar').bulkPut(newRecords);
 });
 
+// ВЕРСИЯ 4 (Привязка календаря к книге по внутреннему id)
+db.version(4).stores({
+    books: 'id, cabinet, slot, title, author, *genres, *tags, rating, startDate, endDate, createdAt, updatedAt',
+    calendar: 'id, date, bookId, bookTitle, updatedAt, deleted',
+    collections: 'id, name, updatedAt',
+    wishlists: 'id, name, updatedAt',
+    meta: 'key'
+});
+
 // ============================================================
 // КНИГИ (без изменений)
 // ============================================================
@@ -118,47 +127,62 @@ async function repairSlots(cabinet) {
 // ============================================================
 // КАЛЕНДАРЬ (НОВЫЕ ФУНКЦИИ)
 // ============================================================
-async function getCalendarTitles(date) {
-    const records = await db.calendar.where('date').equals(date).toArray();
-    return records.filter(r => !r.deleted).map(r => r.bookTitle);
+function _calendarKey(bookId, bookTitle) {
+    return bookId ? bookId : ('title:' + (bookTitle || ''));
 }
 
-async function setCalendarTitles(date, titles) {
-    const unique = [...new Set((titles || []).filter(t => t && t.trim()))];
+async function setCalendarEntries(date, entries) {
+    // entries: [{ bookId, bookTitle }]
+    const normalized = [];
+    const seen = new Set();
+    for (const e of (entries || [])) {
+        if (!e) continue;
+        const bookId = e.bookId || '';
+        const bookTitle = (e.bookTitle || '').trim();
+        if (!bookId && !bookTitle) continue;
+        const key = _calendarKey(bookId, bookTitle);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        normalized.push({ bookId, bookTitle });
+    }
     
     await db.transaction('rw', db.calendar, async () => {
         const existing = await db.calendar.where('date').equals(date).toArray();
-        const existingMap = new Map(existing.map(e => [e.bookTitle, e]));
+        const existingMap = new Map(existing.map(e => [_calendarKey(e.bookId, e.bookTitle), e]));
         
         // 1. Помечаем удалённые (Tombstone)
         for (const e of existing) {
-            if (!unique.includes(e.bookTitle) && !e.deleted) {
+            const k = _calendarKey(e.bookId, e.bookTitle);
+            if (!seen.has(k) && !e.deleted) {
                 await db.calendar.update(e.id, { deleted: true, updatedAt: Date.now() });
             }
         }
         
-        // 2. Добавляем новые или восстанавливаем удалённые
-        for (const title of unique) {
-            const existingRecord = existingMap.get(title);
+        // 2. Добавляем новые или восстанавливаем/обновляем существующие
+        for (const n of normalized) {
+            const k = _calendarKey(n.bookId, n.bookTitle);
+            const existingRecord = existingMap.get(k);
             if (!existingRecord) {
                 await db.calendar.add({
-                    id: generateUUID(), date, bookTitle: title,
+                    id: generateUUID(), date, bookId: n.bookId, bookTitle: n.bookTitle,
                     updatedAt: Date.now(), deleted: false
                 });
-            } else if (existingRecord.deleted) {
-                await db.calendar.update(existingRecord.id, { deleted: false, updatedAt: Date.now() });
+            } else if (existingRecord.deleted || existingRecord.bookId !== n.bookId || existingRecord.bookTitle !== n.bookTitle) {
+                await db.calendar.update(existingRecord.id, {
+                    bookId: n.bookId, bookTitle: n.bookTitle, deleted: false, updatedAt: Date.now()
+                });
             }
         }
     });
 }
 
-// Возвращает массив в старом формате (совместимость с app.js)
+// Возвращает массив { date, books: [{bookId, bookTitle}] } (совместимость с app.js)
 async function getAllCalendar() {
     const records = await db.calendar.filter(r => !r.deleted).toArray();
     const map = {};
     for (const r of records) {
         if (!map[r.date]) map[r.date] = [];
-        map[r.date].push(r.bookTitle);
+        map[r.date].push({ bookId: r.bookId || '', bookTitle: r.bookTitle || '' });
     }
     return Object.keys(map).map(date => ({ date, books: map[date] }));
 }
@@ -224,17 +248,27 @@ async function replaceAllData(data) {
     const wishlists = Array.isArray(data.wishlists) ? data.wishlists : [];
     const now = Date.now();
 
-    // Миграция старого формата календаря в импортируемом файле (если он старый)
+    // Миграция календаря в формат с привязкой к id книги
+    const bookByTitle = new Map();
+    books.forEach(b => { if (b && b.title && b.id) bookByTitle.set(b.title, b.id); });
+
     let normalizedCalendar = [];
     if (calendarRecords.length > 0 && calendarRecords[0].books) {
-        // Старый формат
+        // Старый формат: { date, books: [titles] }
         for (const entry of calendarRecords) {
             for (const title of entry.books) {
-                normalizedCalendar.push({ id: generateUUID(), date: entry.date, bookTitle: title, updatedAt: now, deleted: false });
+                normalizedCalendar.push({
+                    id: generateUUID(), date: entry.date,
+                    bookId: bookByTitle.get(title) || '', bookTitle: title,
+                    updatedAt: now, deleted: false
+                });
             }
         }
     } else {
-        normalizedCalendar = calendarRecords;
+        normalizedCalendar = calendarRecords.map(r => ({
+            ...r,
+            bookId: r.bookId || (r.bookTitle ? (bookByTitle.get(r.bookTitle) || '') : '')
+        }));
     }
 
     await db.transaction('rw', [db.books, db.calendar, db.collections, db.wishlists, db.meta], async () => {
@@ -261,10 +295,87 @@ async function initDb() {
             await db.delete(); await db.open();
         } else { return; }
     }
-    try { await ensureDefaultWishlist(); fetchDbBooks().catch(() => {}); } catch (err) {}
+    try { await ensureDefaultWishlist(); await migrateLinksToIds(); fetchDbBooks().catch(() => {}); } catch (err) {}
 }
 
 async function ensureDefaultWishlist() {
     const count = await db.wishlists.count();
     if (count === 0) await db.wishlists.add({ id: generateUUID(), name: 'Хочу купить', books: [], completed: [], updatedAt: Date.now() });
+}
+
+// Одноразовая миграция: привязка календаря и коллекций к id книги.
+// Старые данные (по названию) сопоставляются с книгами по названию.
+async function migrateLinksToIds() {
+    const books = await db.books.toArray();
+    const byId = new Set();
+    const idByTitle = new Map();
+    books.forEach(b => {
+        if (b && b.id) { byId.add(b.id); if (b.title) idByTitle.set(b.title, b.id); }
+    });
+
+    // Календарь: заполняем bookId по названию, если его ещё нет
+    const calRecords = await db.calendar.toArray();
+    for (const r of calRecords) {
+        if (!r.bookId && r.bookTitle) {
+            const id = idByTitle.get(r.bookTitle);
+            if (id) await db.calendar.update(r.id, { bookId: id, updatedAt: Date.now() });
+        }
+    }
+
+    // Коллекции: заменяем названия на id (если запись ещё не является id)
+    const cols = await db.collections.toArray();
+    for (const c of cols) {
+        if (!Array.isArray(c.books)) continue;
+        let changed = false;
+        const newBooks = c.books.map(entry => {
+            if (byId.has(entry)) return entry;
+            const id = idByTitle.get(entry);
+            if (id) { changed = true; return id; }
+            return entry; // не удалось сопоставить — оставляем как есть
+        });
+        if (changed) await db.collections.update(c.id, { books: newBooks, updatedAt: Date.now() });
+    }
+}
+
+// При переименовании книги обновляет связанные данные (календарь и коллекции).
+// Обновляет денормализованное название в календаре и переводит старые
+// текстовые записи коллекций на id книги.
+async function propagateBookRename(bookId, oldTitle, newTitle) {
+    const now = Date.now();
+
+    // Календарь: записи, уже привязанные к книге по id
+    if (bookId) {
+        const byId = await db.calendar.where('bookId').equals(bookId).toArray();
+        for (const r of byId) {
+            if (r.bookTitle !== newTitle) {
+                await db.calendar.update(r.id, { bookTitle: newTitle, updatedAt: now });
+            }
+        }
+    }
+
+    // Календарь: старые записи без bookId — привязываем и обновляем название
+    if (oldTitle) {
+        const byTitle = await db.calendar.where('bookTitle').equals(oldTitle).toArray();
+        for (const r of byTitle) {
+            if (!r.bookId || r.bookId === bookId) {
+                await db.calendar.update(r.id, {
+                    bookId: bookId || r.bookId || '',
+                    bookTitle: newTitle,
+                    updatedAt: now
+                });
+            }
+        }
+    }
+
+    // Коллекции: заменяем старые текстовые записи на id книги
+    const cols = await db.collections.toArray();
+    for (const c of cols) {
+        if (!Array.isArray(c.books)) continue;
+        let changed = false;
+        const newBooks = c.books.map(entry => {
+            if (oldTitle && entry === oldTitle) { changed = true; return bookId; }
+            return entry;
+        });
+        if (changed) await db.collections.update(c.id, { books: newBooks, updatedAt: now });
+    }
 }
