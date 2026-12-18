@@ -107,6 +107,29 @@ function findBookByTitleLocal(title) {
     return null;
 }
 
+function findBookByIdLocal(id) {
+    if (!id) return null;
+    for (const cab of CABINETS) {
+        const slots = state.library[cab] || [];
+        for (let i = 0; i < slots.length; i++) {
+            if (slots[i] && slots[i].id === id) return { book: slots[i], category: cab, index: i };
+        }
+    }
+    return null;
+}
+
+// Разрешает запись календаря в книгу: сначала по внутреннему id, затем по названию (совместимость).
+function resolveCalendarEntry(entry) {
+    if (!entry) return null;
+    if (typeof entry === 'string') return findBookByIdLocal(entry) || findBookByTitleLocal(entry);
+    if (entry.bookId) {
+        const byId = findBookByIdLocal(entry.bookId);
+        if (byId) return byId;
+    }
+    if (entry.bookTitle) return findBookByTitleLocal(entry.bookTitle);
+    return null;
+}
+
 async function initAppAfterAuth() {
     try { await initDb(); } catch (e) { console.error('Ошибка инициализации БД:', e); }
     try { await syncAllFromDb(); } catch (e) { console.error('Ошибка загрузки данных:', e); }
