@@ -116,26 +116,43 @@ async function syncCalendar(userId) {
 
     const local = await db.calendar.toArray();
     
-    // Ключи для быстрого сравнения
-    const localKeys = new Set(local.map(l => `${l.date}|${l.bookTitle}`));
-    const remoteKeys = new Set(remote.map(r => `${r.date}|${r.book_title}`));
+    // Проверяем, есть ли в облаке колонка book_id (миграция могла ещё не выполняться)
+    let useBookId = true;
+    {
+        const probe = await supabaseClient.from('calendar').select('book_id').limit(1);
+        if (probe.error) useBookId = false;
+    }
+
+    const localBooks = await db.books.toArray();
+    const bookById = new Map(localBooks.map(b => [b.id, b]));
+    const idByTitle = new Map();
+    localBooks.forEach(b => { if (b.title) idByTitle.set(b.title, b.id); });
+
+    const findLocal = (r) => {
+        if (r.book_id) {
+            const m = local.find(x => x.date === r.date && x.bookId === r.book_id);
+            if (m) return m;
+        }
+        return local.find(x => x.date === r.date && x.bookTitle === r.book_title);
+    };
 
     // 1. Скачиваем/Обновляем из облака
     for (const r of remote) {
-        const key = `${r.date}|${r.book_title}`;
-        const l = local.find(x => `${x.date}|${x.bookTitle}` === key);
+        const bookId = r.book_id || idByTitle.get(r.book_title) || '';
+        const l = findLocal(r);
         
         if (!l) {
             // Нет локально - добавляем
             await db.calendar.add({
-                id: r.id || generateUUID(), date: r.date, bookTitle: r.book_title,
+                id: r.id || generateUUID(), date: r.date,
+                bookId, bookTitle: r.book_title || '',
                 updatedAt: r.updated_at ? new Date(r.updated_at).getTime() : Date.now(), deleted: !!r.deleted
             });
         } else {
             // Есть локально - проверяем время и флаг удаления
             const rTime = r.updated_at ? new Date(r.updated_at).getTime() : 0;
             if (rTime > l.updatedAt) {
-                await db.calendar.update(l.id, { deleted: !!r.deleted, updatedAt: rTime });
+                await db.calendar.update(l.id, { deleted: !!r.deleted, bookId: bookId || l.bookId, updatedAt: rTime });
             }
         }
     }
@@ -145,22 +162,38 @@ async function syncCalendar(userId) {
     // чтобы не зависеть от наличия составного уникального ключа в базе.
     // Есть запись в облаке — обновляем её по id; нет — вставляем новую.
     const updatedLocal = await db.calendar.toArray();
-    const remoteByKey = new Map(remote.map(r => [`${r.date}|${r.book_title}`, r]));
+    const remoteByIdKey = new Map();
+    const remoteByTitleKey = new Map();
+    remote.forEach(r => {
+        if (r.book_id) remoteByIdKey.set(`${r.date}|${r.book_id}`, r);
+        remoteByTitleKey.set(`${r.date}|${r.book_title}`, r);
+    });
+    const findRemote = (l) => {
+        if (useBookId && l.bookId) {
+            const m = remoteByIdKey.get(`${l.date}|${l.bookId}`);
+            if (m) return m;
+        }
+        return remoteByTitleKey.get(`${l.date}|${l.bookTitle}`) || null;
+    };
     const toInsert = [];
     
     for (const l of updatedLocal) {
-        const key = `${l.date}|${l.bookTitle}`;
-        const r = remoteByKey.get(key);
+        const r = findRemote(l);
+        const title = l.bookTitle || (l.bookId && bookById.get(l.bookId) ? bookById.get(l.bookId).title : '') || 'Без названия';
         const payload = {
-            user_id: userId, date: l.date, book_title: l.bookTitle,
+            user_id: userId, date: l.date, book_title: title,
+            book_id: l.bookId || null,
             deleted: l.deleted, updated_at: new Date(l.updatedAt).toISOString()
         };
+        if (!useBookId) delete payload.book_id;
         
         if (!r) {
             toInsert.push(payload);
         } else {
             const rTime = r.updated_at ? new Date(r.updated_at).getTime() : 0;
-            if (l.updatedAt > rTime) {
+            // Обновляем, если локальная запись новее ИЛИ в облаке ещё нет book_id, а локально он есть
+            const needUpdate = l.updatedAt > rTime || (useBookId && l.bookId && r.book_id !== l.bookId);
+            if (needUpdate) {
                 const { error: updErr } = await supabaseClient.from('calendar').update(payload).eq('id', r.id);
                 if (updErr) throw updErr;
             }
@@ -181,6 +214,11 @@ async function syncCollections(userId) {
     if (error) throw error;
 
     const local = await db.collections.toArray();
+    const localBooks = await db.books.toArray();
+    const bookIds = new Set(localBooks.map(b => b.id));
+    const idByTitle = new Map();
+    localBooks.forEach(b => { if (b.title) idByTitle.set(b.title, b.id); });
+    const toIds = (arr) => (arr || []).map(e => bookIds.has(e) ? e : (idByTitle.get(e) || e));
     const localMap = new Map(local.map(l => [l.id, l]));
     const remoteMap = new Map(remote.map(r => [r.id, r]));
     const toUpload = [];
@@ -188,7 +226,7 @@ async function syncCollections(userId) {
     for (const r of remote) {
         const l = localMap.get(r.id);
         const rTime = r.updated_at ? new Date(r.updated_at).getTime() : 0;
-        if (!l || rTime > l.updatedAt) await db.collections.put({ id: r.id, name: r.name, books: r.books || [], updatedAt: rTime });
+        if (!l || rTime > l.updatedAt) await db.collections.put({ id: r.id, name: r.name, books: toIds(r.books), updatedAt: rTime });
     }
 
     for (const l of local) {
