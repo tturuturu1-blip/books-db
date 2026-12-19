@@ -104,12 +104,17 @@
     --book-height-short: 130px;
     --book-height-tall: 190px;
     --accent: #5a4b41;
+    /* Кнопка «Добавить» в навигации: круг, контрастный в обеих темах */
+    --nav-add-bg: #5a4b41;
+    --nav-add-fg: #fcfaf5;
 }
 
 body.dark-theme {
     --bg-color: #1a1a1a;
     --paper-bg: #2a2a2a;
     --ink-color: #e0e0e0;
+    --nav-add-bg: #b9a48f;
+    --nav-add-fg: #2a2a2a;
 }
 
 @media (max-width: 600px) {
@@ -453,14 +458,25 @@ h1, h2, h3 {
     transition: background-color 0.3s;
 }
 
-/* Кнопки переключения вида */
+/* Тулбар библиотеки: всё справа — «Редактировать», «полки», «плитка» */
+.library-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-bottom: 15px;
+    position: relative;
+    z-index: 50;
+}
+.library-toolbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+}
 .view-toggles-container {
-    position: absolute;
-    top: 10px;
-    right: 20px;
     display: flex;
     gap: 10px;
-    z-index: 50;
 }
 
 /* ============================================================
@@ -710,12 +726,12 @@ body.dark-theme .btn-cancel:hover { background: rgba(255,255,255,0.05); }
 /* ============================================================
    КОНТЕКСТНЫЕ МЕНЮ И ПРОЧЕЕ
    ============================================================ */
-#context-menu, #wishlist-context-menu, #actions-menu {
+#context-menu, #wishlist-context-menu, #actions-menu, #add-menu {
     position: fixed; background: var(--paper-bg); border: 1px solid var(--ink-color);
     border-radius: 6px; box-shadow: 2px 4px 15px rgba(0, 0, 0, 0.2);
     z-index: 3000; display: none; flex-direction: column; min-width: 180px; overflow: hidden;
 }
-#context-menu.show, #wishlist-context-menu.show, #actions-menu.show { display: flex; }
+#context-menu.show, #wishlist-context-menu.show, #actions-menu.show, #add-menu.show { display: flex; }
 .context-option { padding: 12px 15px; cursor: pointer; font-size: 14px; border-bottom: 1px solid rgba(0,0,0,0.1); transition: background 0.2s; color: var(--ink-color); }
 .context-option:hover { background: rgba(0,0,0,0.05); }
 body.dark-theme .context-option:hover { background: rgba(255,255,255,0.1); }
@@ -723,7 +739,7 @@ body.dark-theme .context-option:hover { background: rgba(255,255,255,0.1); }
 .context-option.danger { color: #d9534f; font-weight: bold; }
 
 .author-wrapper { position: relative; }
-#author-inputs-container, #wishlist-author-inputs-container, #det-author-inputs-container, #det-genres-inputs-container, #det-tags-inputs-container { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+#author-inputs-container, #det-author-inputs-container, #det-genres-inputs-container, #det-tags-inputs-container { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .author-row { display: flex; align-items: center; gap: 8px; }
 .author-input-wrap { flex-grow: 1; position: relative; min-width: 0; }
 .add-author-btn, .remove-author-btn { width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid var(--ink-color); background: transparent; display: flex; justify-content: center; align-items: center; cursor: pointer; transition: all 0.2s; padding: 0; flex-shrink: 0; color: var(--ink-color); }
@@ -926,6 +942,28 @@ body.dark-theme .book-image-subblock + .book-image-subblock { border-top-color: 
 .book-image-subtitle { font-weight: 600; font-size: 12px; text-align: center; margin-bottom: 8px; opacity: 0.8; }
 /* Отступ между блоком настройки обложки/корешка и выбором цвета корешка */
 #book-color-field { margin-top: 20px; }
+
+/* Превью прогресса в объединённой модалке «Добавить» */
+.nav-progress-book { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
+.nav-progress-cover { width: 90px; flex-shrink: 0; }
+.nav-progress-cover-img { width: 90px; height: 130px; object-fit: cover; border-radius: 4px; border: 1px solid rgba(0, 0, 0, 0.15); display: block; }
+.nav-progress-cover-fallback { width: 90px; height: 130px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, 0.15); display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px; box-sizing: border-box; font-size: 11px; overflow: hidden; }
+body.dark-theme .nav-progress-cover-img,
+body.dark-theme .nav-progress-cover-fallback { border-color: rgba(255, 255, 255, 0.15); }
+.nav-progress-cover-empty { width: 90px; height: 130px; border-radius: 4px; border: 1px dashed #aaa; display: flex; align-items: center; justify-content: center; color: #888; font-size: 12px; }
+.nav-progress-body { flex: 1 1 auto; min-width: 0; }
+.nav-progress-slider { width: 100%; accent-color: var(--accent); cursor: pointer; }
+.nav-progress-slider:disabled { cursor: default; opacity: 0.5; }
+.nav-progress-text { text-align: center; font-size: 13px; font-weight: 600; margin-top: 4px; }
+/* Поле «Прочитано страниц» — вдвое уже и по центру относительно прогресс-бара */
+.nav-progress-input-group { text-align: center; margin-top: 12px; }
+.form-group.nav-progress-input-group label { display: block; text-align: center; margin-bottom: 6px; }
+.form-group.nav-progress-input-group input:not([type="color"]):not([type="file"]) {
+    width: 35%;
+    margin: 0 auto;
+    display: block;
+    text-align: center;
+}
 .hidden { display: none !important; }
 .text-center { text-align: center; }
 #import-file { display: none; }
@@ -947,40 +985,36 @@ body.dark-theme .book-image-subblock + .book-image-subblock { border-top-color: 
     .charts-grid { grid-template-columns: 1fr; }
     .chart-canvas-wrapper { height: 220px; }
     .search-container { margin: 0; }
-    .view-toggles-container { top: 15px; right: 15px; }
 }
 
 /* ============================================================
-   ПЛАВАЮЩАЯ КНОПКА РЕДАКТИРОВАНИЯ БИБЛИОТЕКИ
+   КНОПКИ ТУЛБАРА БИБЛИОТЕКИ (итерация 12)
    ============================================================ */
-#library-edit-fab {
-    position: fixed;
-    right: max(20px, env(safe-area-inset-right));
-    bottom: max(20px, env(safe-area-inset-bottom));
-    z-index: 1500;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 10px;
+.library-tool-btn {
+    display: none;
+    /* Без заливки: кнопки прозрачные, подсветка только при наведении/активном состоянии. */
+    background: none;
+    animation: toolSlideIn 0.18s ease-out;
 }
-/* Кнопки-иконки (стиль как у кнопок на странице «Мои коллекции») */
-#library-edit-fab .fab-btn { display: none; background: var(--paper-bg); }
-#library-edit-fab .fab-btn:hover {
+.library-tool-btn:hover,
+.library-tool-btn.active {
     background: var(--ink-color);
     color: var(--paper-bg);
 }
-#library-edit-fab [data-fab="edit"] { display: flex; }
-/* Открытое меню: «переместить» и «удалить» над кнопкой редактирования */
-#library-edit-fab.fab-menu-open [data-fab="move"],
-#library-edit-fab.fab-menu-open [data-fab="delete"] { display: flex; }
-/* Режим выбора: подтверждение действия + отмена */
-#library-edit-fab.fab-selection-move [data-fab="move-confirm"],
-#library-edit-fab.fab-selection-move [data-fab="cancel"],
-#library-edit-fab.fab-selection-delete [data-fab="delete-confirm"],
-#library-edit-fab.fab-selection-delete [data-fab="cancel"] { display: flex; }
-/* В режиме выбора кнопку редактирования скрываем */
-#library-edit-fab.fab-selection-move [data-fab="edit"],
-#library-edit-fab.fab-selection-delete [data-fab="edit"] { display: none; }
+/* По умолчанию видна только кнопка «Редактировать» */
+.library-tool-btn[data-fab="edit"] { display: flex; }
+/* Открытое меню: «Переместить» и «Удалить» выезжают влево (появляются справа
+   и сдвигаются на место) */
+.library-toolbar-actions.fab-menu-open [data-fab="move"],
+.library-toolbar-actions.fab-menu-open [data-fab="delete"] { display: flex; }
+/* Режим выбора: подтверждение действия; отмена — крестик на месте «Редактировать» */
+.library-toolbar-actions.fab-selection-move [data-fab="move-confirm"],
+.library-toolbar-actions.fab-selection-delete [data-fab="delete-confirm"] { display: flex; }
+
+@keyframes toolSlideIn {
+    from { opacity: 0; transform: translateX(12px); }
+    to { opacity: 1; transform: translateX(0); }
+}
 
 /* Чек-боксы выбора книги (правый верхний угол книги) */
 .book-select-checkbox {
@@ -1185,7 +1219,25 @@ body.dark-theme .home-rec-row { border-bottom-color: rgba(255, 255, 255, 0.06); 
 }
 .nav-item:hover { opacity: 0.7; }
 .nav-item.active { color: var(--accent); }
-.nav-item-add svg { width: 24px; height: 24px; }
+
+/* Кнопка «Добавить» — круглая, приподнятая над панелью (по образцу). */
+.nav-item-add {
+    flex: 0 0 auto;
+    align-self: center;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    margin: 0 8px;
+    border-radius: 50%;
+    background: var(--nav-add-bg);
+    color: var(--nav-add-fg);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+    transform: translateY(-16px);
+    transition: transform 0.2s, filter 0.2s;
+}
+.nav-item-add:hover { opacity: 1; filter: brightness(1.08); }
+.nav-item-add span { display: none; }
+.nav-item-add svg { width: 26px; height: 26px; }
 
 /* Десктоп: справа */
 @media (min-width: 768px) {
@@ -1208,17 +1260,22 @@ body.dark-theme .home-rec-row { border-bottom-color: rgba(255, 255, 255, 0.06); 
         flex: 0 0 auto;
         padding: 10px 2px;
     }
+    /* На десктопе круг не приподнимаем — он и так в вертикальной панели. */
+    .nav-item-add {
+        width: 48px;
+        height: 48px;
+        margin: 8px auto;
+        transform: none;
+    }
 }
 
 /* Отступы контента под панель навигации */
 @media (max-width: 767px) {
     #app-container { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
-    #library-edit-fab { bottom: calc(60px + env(safe-area-inset-bottom) + 20px); }
     #toast-container { bottom: calc(60px + env(safe-area-inset-bottom) + 20px); }
 }
 @media (min-width: 768px) {
     #app-container { padding-right: 72px; }
-    #library-edit-fab { right: calc(72px + max(20px, env(safe-area-inset-right))); }
 }
 
 /* ============================================================

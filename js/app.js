@@ -13,8 +13,7 @@ const state = {
     progressContext: null,
     impressionContext: null,
     quoteContext: null,
-    detailsOrigin: 'library',
-    searchQuery: ''
+    detailsOrigin: 'library'
 };
 
 const ICON_EDIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>`;
@@ -67,8 +66,8 @@ async function syncWishlistFromDb() { state.wishlist = await getWishlists(); }
 async function syncAllFromDb() {
     // Выравниваем слоты до построения представления: если после скачивания из
     // облака у двух книг одного шкафа совпал slot, одна из них «затёрла» бы
-    // другую в state.library. repairSlots() переносит лишние книги в свободные слоты.
-    try { for (const cab of CABINETS) await repairSlots(cab); } catch (e) { console.error('Ошибка выравнивания слотов:', e); }
+    // другую в state.library. Перезаписываем книги только при реальном конфликте.
+    try { await repairSlotsIfNeeded(); } catch (e) { console.error('Ошибка выравнивания слотов:', e); }
     await Promise.all([syncLibraryFromDb(), syncCalendarFromDb(), syncCollectionsFromDb(), syncWishlistFromDb()]);
     invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
 }
@@ -167,10 +166,18 @@ async function initAppAfterAuth() {
         window.addEventListener('scroll', handleGlobalScroll, true);
 
         document.addEventListener('visibilitychange', async () => {
-            if (!document.hidden) {
+            if (document.hidden) return;
+            // Пока идёт выход (или сессия уже сброшена), синхронизация не нужна:
+            // иначе рендер гоняется с очисткой локальной базы в handleLogout().
+            if (typeof currentUser === 'undefined' || !currentUser) return;
+            if (typeof isLoggingOut !== 'undefined' && isLoggingOut) return;
+            try {
                 await syncAllFromDb();
+                if (typeof currentUser === 'undefined' || !currentUser) return;
                 await renderLibrary();
                 await refreshActivePage();
+            } catch (e) {
+                console.error('Ошибка обновления при возврате на вкладку:', e);
             }
         });
     }
@@ -182,8 +189,13 @@ function resetAppState() {
     state.calendar = {}; state.collections = []; state.wishlist = [];
     state.isEditingDetails = false;
     state.detailsOrigin = 'home';
-    state.editContext.detailTarget = null;
-    state.searchQuery = '';
+    // Полностью сбрасываем контексты редактирования и модалок: иначе при смене
+    // аккаунта на экране может остаться «протекшее» состояние прошлого пользователя.
+    state.editContext = { category: null, index: null, bookId: null, isNew: false, isGrid: false, detailTarget: null, moveSource: null, editListTarget: null };
+    state.progressContext = null;
+    state.impressionContext = null;
+    state.quoteContext = null;
+    state.bookModalSource = null;
     // Сбрасываем кэши авторов/жанров/тегов, чтобы при смене аккаунта
     // не показывались данные предыдущего пользователя.
     invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
@@ -195,6 +207,7 @@ function resetAppState() {
     if (searchDropdown) { searchDropdown.classList.remove('show'); searchDropdown.innerHTML = ''; }
     document.getElementById('context-menu')?.classList.remove('show');
     document.getElementById('wishlist-context-menu')?.classList.remove('show');
+    document.getElementById('add-menu')?.classList.remove('show');
     if (typeof closeAllCustomDropdowns === 'function') closeAllCustomDropdowns();
     document.querySelectorAll('.page-content').forEach(el => el.classList.remove('active'));
     document.getElementById('page-home').classList.add('active');
@@ -218,9 +231,7 @@ async function renderHome() {
         const books = state.library.reading.filter(Boolean).slice(0, 4);
         rnContainer.innerHTML = books.length ? `<div class="home-books-row">${books.map(book => {
             const slotIndex = state.library.reading.indexOf(book);
-            const coverHtml = book.cover
-                ? `<img src="${escapeHtml(book.cover)}" alt="" loading="lazy">`
-                : `<div class="home-cover-fallback" style="background-color:${escapeHtml(book.color || '#eee')}; color:${getContrastTextColor(book.color)};">${escapeHtml(book.title || '')}</div>`;
+            const coverHtml = bookCoverHtml(book, '', { fallbackClass: 'home-cover-fallback', plainText: true, emptyAlt: true });
             return `<div class="home-book-item" onclick="openDetailsFromReadingNow(${slotIndex})">${coverHtml}<div class="home-book-title">${escapeHtml(book.title || '')}</div></div>`;
         }).join('')}</div>` : '<div class="home-empty">Вы сейчас ничего не читаете.</div>';
     }
@@ -312,6 +323,11 @@ function handleGlobalClick(e) {
     if (aMenu && aMenu.classList.contains('show') && !aMenu.contains(e.target) && !e.target.closest('#actions-btn')) {
         aMenu.classList.remove('show');
     }
+    // Меню «Добавить»: закрываем по клику вне его и вне кнопки добавления.
+    const addMenu = document.getElementById('add-menu');
+    if (addMenu && addMenu.classList.contains('show') && !addMenu.contains(e.target) && !e.target.closest('#nav-add-btn')) {
+        addMenu.classList.remove('show');
+    }
     document.querySelectorAll('.author-suggestions').forEach(dd => {
         if (!dd.parentElement.contains(e.target)) dd.classList.remove('show');
     });
@@ -322,9 +338,9 @@ function handleGlobalClick(e) {
         searchDropdown.classList.remove('show');
     }
 
-    // Закрываем меню плавающей кнопки редактирования при клике вне её
-    const fab = document.getElementById('library-edit-fab');
-    if (fab && !fab.contains(e.target) && typeof closeLibraryFabMenu === 'function') {
+    // Закрываем меню тулбара библиотеки при клике вне его.
+    const toolbarActions = document.getElementById('library-toolbar-actions');
+    if (toolbarActions && !toolbarActions.contains(e.target) && typeof closeLibraryFabMenu === 'function') {
         closeLibraryFabMenu();
     }
 
@@ -354,7 +370,8 @@ const _MODAL_CLOSERS = {
     'move-cabinet-modal': () => closeMoveCabinetModal(),
     'shelf-move-modal': () => closeShelfMoveModal(),
     'collection-modal': () => closeCollectionModal(),
-    'forgot-password-modal': () => closeForgotPasswordModal()
+    'forgot-password-modal': () => closeForgotPasswordModal(),
+    'nav-add-entry-modal': () => closeNavAddEntry()
 };
 
 // Закрывает окно «Переместить в список» (единообразно с другими модалками).
@@ -441,6 +458,12 @@ function handleGlobalKeydown(e) {
     if (e.key === 'Escape') {
         const aMenu = document.getElementById('actions-menu');
         if (aMenu) aMenu.classList.remove('show');
+        const addMenu = document.getElementById('add-menu');
+        if (addMenu) addMenu.classList.remove('show');
+        // Контекстные меню книги/списка тоже должны закрываться по Esc.
+        document.getElementById('context-menu')?.classList.remove('show');
+        document.getElementById('wishlist-context-menu')?.classList.remove('show');
+        if (typeof closeAllCustomDropdowns === 'function') closeAllCustomDropdowns();
         const open = _getOpenModals();
         if (open.length) _closeModalById(open[open.length - 1].id);
         return;
@@ -598,10 +621,261 @@ function manualSyncFromActions() {
     if (typeof manualSync === 'function') manualSync();
 }
 
-// Кнопка «Добавить» в панели навигации. В итерации 10 станет меню выбора
-// (книга / цитата / впечатление / прогресс).
-function handleNavAdd() {
-    if (typeof openAddBookFromGrid === 'function') openAddBookFromGrid('reading');
+// ============================================================
+// КНОПКА «ДОБАВИТЬ» В НАВИГАЦИИ (итерация 10)
+// Меню: книга / цитата / впечатление / прогресс чтения.
+// ============================================================
+let _navAddAction = null;
+
+function openAddMenu() {
+    const menu = document.getElementById('add-menu');
+    const btn = document.getElementById('nav-add-btn');
+    if (!menu) return;
+    const rect = btn ? btn.getBoundingClientRect() : { left: 0, top: 0, width: 0 };
+    const isDesktop = window.matchMedia('(min-width: 768px)').matches;
+    menu.style.top = 'auto'; menu.style.bottom = 'auto';
+    menu.style.left = 'auto'; menu.style.right = 'auto';
+    if (isDesktop) {
+        // Справа (вертикальная панель): меню слева от кнопки.
+        menu.style.top = Math.max(10, rect.top) + 'px';
+        menu.style.right = (window.innerWidth - rect.left + 10) + 'px';
+    } else {
+        // Снизу (горизонтальная панель): меню над кнопкой, по центру.
+        menu.style.bottom = (window.innerHeight - rect.top + 10) + 'px';
+        const x = rect.left + rect.width / 2 - 90;
+        menu.style.left = Math.max(10, Math.min(x, window.innerWidth - 190)) + 'px';
+    }
+    menu.classList.add('show');
+}
+
+function closeAddMenu() {
+    const menu = document.getElementById('add-menu');
+    if (menu) menu.classList.remove('show');
+}
+
+function addMenuChoose(action) {
+    closeAddMenu();
+    if (action === 'book') { openAddBookModalWithCabinet(); return; }
+    openNavAddEntry(action);
+}
+
+// --- Добавление книги: единая модалка с выбором шкафа сверху ---
+function openAddBookModalWithCabinet() {
+    const def = 'reading';
+    let freeSlot = state.library[def].findIndex(b => b === null);
+    if (freeSlot === -1) freeSlot = state.library[def].length;
+    openBookModal(def, freeSlot, true, true);
+    state.editContext.pickCabinet = true;
+    const field = document.getElementById('book-cabinet-field');
+    if (field) field.style.display = '';
+    const txt = document.getElementById('book-cabinet-selected-text');
+    if (txt) txt.textContent = CABINET_LABELS[def];
+}
+
+// Выбор шкафа внутри модалки книги: обновляет кабинет и свободный слот.
+function selectBookCabinet(ev, cabinet) {
+    if (ev) ev.stopPropagation();
+    if (typeof closeAllCustomDropdowns === 'function') closeAllCustomDropdowns();
+    if (!state.library[cabinet]) return;
+    let freeSlot = state.library[cabinet].findIndex(b => b === null);
+    if (freeSlot === -1) freeSlot = state.library[cabinet].length;
+    state.editContext.category = cabinet;
+    state.editContext.index = freeSlot;
+    const txt = document.getElementById('book-cabinet-selected-text');
+    if (txt) txt.textContent = CABINET_LABELS[cabinet];
+    const sel = document.getElementById('book-cabinet-select');
+    if (sel) sel.classList.remove('open');
+}
+
+// --- Объединённая модалка: книга + данные (цитата/впечатление/прогресс) ---
+function openNavAddEntry(action) {
+    _navAddAction = action;
+    const titles = { quote: 'Добавить цитату', impression: 'Добавить впечатление', progress: 'Прогресс чтения' };
+    const titleEl = document.getElementById('nav-add-entry-title');
+    if (titleEl) titleEl.textContent = titles[action] || 'Добавить';
+
+    document.getElementById('nav-add-quote-field').style.display = action === 'quote' ? '' : 'none';
+    document.getElementById('nav-add-impression-field').style.display = action === 'impression' ? '' : 'none';
+    document.getElementById('nav-add-progress-fields').style.display = action === 'progress' ? '' : 'none';
+    document.getElementById('nav-add-quote-text').value = '';
+    document.getElementById('nav-add-impression-text').value = '';
+    document.getElementById('nav-add-progress-current').value = '';
+
+    const options = document.getElementById('nav-add-book-options');
+    if (!options) return;
+    options.innerHTML = '';
+    document.getElementById('nav-add-book-selected-text').textContent = '-- Выберите книгу --';
+    document.getElementById('nav-add-book-value').value = '';
+    document.getElementById('nav-add-book-select').classList.remove('open');
+
+    let total = 0;
+    const addGroup = (label, books) => {
+        if (!books.length) return;
+        total += books.length;
+        const g = document.createElement('div');
+        g.className = 'custom-select-group'; g.textContent = label;
+        options.appendChild(g);
+        books.forEach(book => {
+            if (!book) return;
+            const opt = document.createElement('div');
+            opt.className = 'custom-select-option'; opt.textContent = book.title;
+            opt.onclick = (ev) => {
+                ev.stopPropagation();
+                document.getElementById('nav-add-book-selected-text').textContent = book.title;
+                document.getElementById('nav-add-book-value').value = book.id;
+                document.getElementById('nav-add-book-select').classList.remove('open');
+                if (_navAddAction === 'progress') updateNavProgressPreview();
+            };
+            options.appendChild(opt);
+        });
+    };
+    addGroup('Читаю', state.library.reading.filter(Boolean));
+    addGroup('Прочитано', state.library.read.filter(Boolean));
+    addGroup('В планах', state.library.planned.filter(Boolean));
+    addGroup('На паузе', state.library.paused.filter(Boolean));
+    addGroup('Брошено', state.library.dropped.filter(Boolean));
+
+    if (total === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'custom-select-option'; empty.textContent = 'Нет доступных книг';
+        options.appendChild(empty);
+    }
+    if (action === 'progress') updateNavProgressPreview();
+    document.getElementById('nav-add-entry-modal').style.display = 'flex';
+}
+
+function closeNavAddEntry() {
+    if (typeof closeAllCustomDropdowns === 'function') closeAllCustomDropdowns();
+    const modal = document.getElementById('nav-add-entry-modal');
+    if (modal) modal.style.display = 'none';
+    _navAddAction = null;
+}
+
+async function saveNavAddEntry() {
+    const bookId = document.getElementById('nav-add-book-value').value;
+    if (!bookId || bookId === 'Нет доступных книг') { showToast('Выберите книгу', 'error'); return; }
+    const book = await getBookById(bookId);
+    if (!book) { showToast('Книга не найдена', 'error'); return; }
+    const today = getTodayIso();
+    try {
+        if (_navAddAction === 'quote') {
+            const text = document.getElementById('nav-add-quote-text').value.trim();
+            if (!text) { showToast('Введите текст цитаты', 'error'); return; }
+            const quotes = Array.isArray(book.quotes) ? [...book.quotes] : [];
+            quotes.push({ text, date: today });
+            await updateBookRecord(book.id, { quotes });
+            showToast('Цитата добавлена', 'success');
+        } else if (_navAddAction === 'impression') {
+            const text = document.getElementById('nav-add-impression-text').value.trim();
+            if (!text) { showToast('Введите впечатление', 'error'); return; }
+            const impressions = Array.isArray(book.impressions) ? [...book.impressions] : [];
+            impressions.push({ text, date: today });
+            await updateBookRecord(book.id, { impressions });
+            showToast('Впечатление добавлено', 'success');
+        } else if (_navAddAction === 'progress') {
+            const slider = document.getElementById('nav-add-progress-slider');
+            const curInput = document.getElementById('nav-add-progress-current');
+            // «Всего страниц» — только из карточки книги, не перезаписываем book.volume.
+            const total = Number(book.volume) || 0;
+            let current = parseInt(curInput.value);
+            if (isNaN(current)) current = parseInt(slider.value) || 0;
+            if (total > 0) current = Math.max(0, Math.min(current, total));
+            const dailyProgress = { ...(book.dailyProgress || {}) };
+            dailyProgress[today] = { current, total };
+            await updateBookRecord(book.id, { dailyProgress });
+            // Чтобы прогресс был виден в календаре, добавляем запись на сегодня (если её нет).
+            const todayEntries = [...(state.calendar[today] || [])];
+            if (!todayEntries.some(e => (typeof e === 'string' ? e : e.bookId) === book.id)) {
+                todayEntries.push({ bookId: book.id, bookTitle: book.title });
+                await setCalendarEntries(today, todayEntries);
+                await syncCalendarFromDb();
+            }
+            showToast('Прогресс сохранён', 'success');
+        }
+        closeNavAddEntry();
+        await syncLibraryFromDb();
+        if (typeof refreshActivePage === 'function') await refreshActivePage();
+        // Если открыта карточка этой книги — обновляем её.
+        const target = state.editContext.detailTarget;
+        if (state.currentPage === 'details' && target && target.book && target.book.id === book.id && typeof refreshDetailsView === 'function') {
+            const fresh = await getBookById(book.id);
+            if (fresh) { target.book = fresh; await refreshDetailsView(); }
+        }
+        if (typeof syncAll === 'function') syncAll();
+    } catch (err) {
+        showToast('Ошибка сохранения: ' + err.message, 'error');
+    }
+}
+
+// --- Превью прогресса: обложка + бегунок + X/Y (zzz%) ---
+function _getLatestBookProgress(book) {
+    const dp = book.dailyProgress || {};
+    const today = getTodayIso();
+    // «Всего страниц» берём только из карточки книги (book.volume), а не из
+    // сохранённых записей прогресса — иначе отображалось бы старое/ошибочное значение.
+    const total = Number(book.volume) || 0;
+    if (dp[today]) return { current: Number(dp[today].current) || 0, total };
+    const dates = Object.keys(dp).sort();
+    if (dates.length) {
+        const last = dp[dates[dates.length - 1]] || {};
+        return { current: Number(last.current) || 0, total };
+    }
+    return { current: 0, total };
+}
+
+function updateNavProgressText(current, total) {
+    const textEl = document.getElementById('nav-add-progress-text');
+    if (!textEl) return;
+    const percent = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+    textEl.textContent = `${current} / ${total} (${percent}%)`;
+}
+
+function updateNavProgressPreview() {
+    const bookId = document.getElementById('nav-add-book-value').value;
+    const coverEl = document.getElementById('nav-progress-cover');
+    const slider = document.getElementById('nav-add-progress-slider');
+    const curInput = document.getElementById('nav-add-progress-current');
+    const book = (bookId && typeof findBookByIdLocal === 'function') ? (findBookByIdLocal(bookId) || {}).book : null;
+
+    if (!book) {
+        if (coverEl) coverEl.innerHTML = '<div class="nav-progress-cover-empty">Обложка</div>';
+        if (slider) { slider.max = 0; slider.value = 0; slider.disabled = true; }
+        if (curInput) curInput.value = '';
+        updateNavProgressText(0, 0);
+        return;
+    }
+    if (coverEl) coverEl.innerHTML = bookCoverHtml(book, 'nav-progress-cover-img', {
+        fallbackClass: 'nav-progress-cover-fallback', plainText: true, emptyAlt: true
+    });
+    const prog = _getLatestBookProgress(book);
+    const total = prog.total || 0;
+    let current = prog.current || 0;
+    if (total > 0) current = Math.max(0, Math.min(current, total));
+    if (slider) {
+        slider.max = total > 0 ? total : 0;
+        slider.value = total > 0 ? current : 0;
+        slider.disabled = total <= 0;
+    }
+    if (curInput) curInput.value = current || '';
+    updateNavProgressText(current, total);
+}
+
+function onNavProgressSlider(val) {
+    const v = Number(val) || 0;
+    const curInput = document.getElementById('nav-add-progress-current');
+    if (curInput) curInput.value = v || '';
+    const slider = document.getElementById('nav-add-progress-slider');
+    updateNavProgressText(v, Number(slider && slider.max) || 0);
+}
+
+function onNavProgressInput(val) {
+    const slider = document.getElementById('nav-add-progress-slider');
+    const total = Number(slider && slider.max) || 0;
+    let v = parseInt(val);
+    if (isNaN(v)) v = 0;
+    if (total > 0) v = Math.max(0, Math.min(v, total));
+    if (slider) slider.value = v;
+    updateNavProgressText(v, total);
 }
 
 // Экран загрузки: показывается, пока данные аккаунта не подгружены,
@@ -677,12 +951,12 @@ const _handleGlobalSearchDebounced = debounce((query) => {
             coverHtml = `<img src="${escapeHtml(r.book.cover)}" class="search-result-cover" alt="">`;
         } else {
             const textColor = getContrastTextColor(r.book.color);
-            const bgColor = escapeHtml(r.book.color || '#eee');
+            const bgColor = sanitizeColor(r.book.color);
             const shortTitle = escapeHtml((r.book.title || 'Без названия').substring(0, 10)) + '...';
             coverHtml = `<div class="search-result-cover" style="background-color:${bgColor}; color:${textColor};">${shortTitle}</div>`;
         }
         return `
-            <div class="search-result-item" onclick="goToBookFromSearch('${r.cabinet}', ${r.index})">
+            <div class="search-result-item" data-book-id="${escapeHtml(r.book.id || '')}">
                 ${coverHtml}
                 <div class="search-result-info">
                     <div class="search-result-title">${escapeHtml(r.book.title)}</div>
@@ -691,7 +965,14 @@ const _handleGlobalSearchDebounced = debounce((query) => {
             </div>
         `;
     }).join('');
-    
+
+    // Делегирование: id книги не попадает в inline-обработчик (защита от инъекции),
+    // и открытие идёт по id, а не по «замороженному» индексу слота.
+    dropdown.onclick = (e) => {
+        const item = e.target.closest('.search-result-item');
+        if (item) goToBookFromSearchById(item.dataset.bookId);
+    };
+
     dropdown.classList.add('show');
 }, 300);
 
@@ -699,12 +980,17 @@ function handleGlobalSearch(query) {
     _handleGlobalSearchDebounced(query);
 }
 
-async function goToBookFromSearch(cabinet, index) {
-    document.getElementById('search-input').value = '';
-    document.getElementById('search-results-dropdown').classList.remove('show');
-    if (typeof openDetails === 'function') {
-        await openDetails(cabinet, index);
-    }
+async function goToBookFromSearchById(bookId) {
+    const input = document.getElementById('search-input');
+    if (input) input.value = '';
+    const dropdown = document.getElementById('search-results-dropdown');
+    if (dropdown) { dropdown.classList.remove('show'); dropdown.innerHTML = ''; }
+    if (!bookId || typeof openDetails !== 'function') return;
+    // Ищем актуальную позицию по id: индекс слота мог измениться после синхронизации.
+    const found = findBookByIdLocal(bookId);
+    if (found) { await openDetails(found.category, found.index); return; }
+    const book = await getBookById(bookId);
+    if (book) await openDetails(book.cabinet, book.slot);
 }
 
 async function exportData() {
@@ -728,6 +1014,11 @@ async function importData(event) {
             const data = JSON.parse(e.target.result);
             if (!await showConfirm('Импорт', 'Импорт заменит текущую библиотеку. Продолжить?')) return;
             await replaceAllData(data);
+            // Сначала приводим облако к импортированному набору, иначе syncAll()
+            // вернёт книги, которых нет в файле (импорт не «заменит» библиотеку).
+            if (typeof replaceCloudDataWithLocal === 'function') {
+                try { await replaceCloudDataWithLocal(); } catch (e) { console.warn('Не удалось очистить облако при импорте:', e); }
+            }
             await syncAllFromDb();
             await renderLibrary();
             // Карточку книги после импорта восстановить нельзя — уходим на исходную страницу.

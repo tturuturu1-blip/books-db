@@ -237,3 +237,48 @@ function resolveConfirm(result) {
 function isOnline() {
     return typeof navigator !== 'undefined' && navigator.onLine !== false;
 }
+
+/**
+ * Проверяет, что строка — корректный hex-цвет (#rgb или #rrggbb).
+ * Возвращает исходное значение, если оно валидно, иначе fallback.
+ * Защищает inline-стили от CSS-инъекции (например, через импортированный бэкап).
+ */
+function sanitizeColor(value, fallback = '#eee') {
+    const v = String(value || '').trim();
+    return /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) ? v : fallback;
+}
+
+/**
+ * Возвращает HTML обложки книги: <img> при наличии обложки или сгенерированную
+ * заглушку с названием. Общий helper, чтобы не дублировать разметку в разных модулях.
+ *
+ * @param {object} book       — книга (поля cover, title, color).
+ * @param {string} className  — CSS-класс для <img> (и для заглушки, если не задан fallbackClass).
+ * @param {object} [opts]
+ *   opts.fallbackClass — класс заглушки (по умолчанию = className);
+ *   opts.imgStyle      — inline-стили для <img>;
+ *   opts.fallbackStyle — доп. inline-стили заглушки;
+ *   opts.spanStyle     — inline-стили <span> с названием;
+ *   opts.plainText     — true: название как текст без <span>;
+ *   opts.emptyAlt      — true: alt="" (иначе alt=название);
+ *   opts.imgTitle      — true: добавить title с названием на <img> и заглушку;
+ *   opts.fixedBg / opts.fixedColor — зафиксированные цвета заглушки;
+ *   opts.defaultBg     — цвет заглушки по умолчанию, если у книги нет color.
+ */
+function bookCoverHtml(book, className, opts = {}) {
+    const title = book.title || '';
+    const classAttr = className ? ` class="${className}"` : '';
+    const titleAttr = opts.imgTitle ? ` title="${escapeHtml(title)}"` : '';
+    if (book.cover) {
+        const imgStyle = opts.imgStyle ? ` style="${opts.imgStyle}"` : '';
+        const alt = opts.emptyAlt ? '' : escapeHtml(title);
+        return `<img src="${escapeHtml(book.cover)}"${classAttr} alt="${alt}" loading="lazy"${titleAttr}${imgStyle}>`;
+    }
+    const bg = opts.fixedBg || sanitizeColor(book.color, opts.defaultBg || '#eee');
+    const color = opts.fixedColor || getContrastTextColor(book.color);
+    const fallbackClassAttr = opts.fallbackClass ? ` class="${opts.fallbackClass}"` : classAttr;
+    const extra = opts.fallbackStyle ? ' ' + opts.fallbackStyle : '';
+    const spanStyle = opts.spanStyle ? ` style="${opts.spanStyle}"` : '';
+    const inner = opts.plainText ? escapeHtml(title) : `<span${spanStyle}>${escapeHtml(title)}</span>`;
+    return `<div${fallbackClassAttr} style="background-color:${bg}; color:${color};${extra}"${titleAttr}>${inner}</div>`;
+}

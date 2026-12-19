@@ -27,7 +27,8 @@ async function openDetails(category, index, customBook = null, source = 'library
     document.getElementById('det-title').textContent = book.title || '';
     document.getElementById('det-author').textContent = book.author || 'Неизвестен';
     const genCover = document.getElementById('det-cover-generated');
-    genCover.style.backgroundColor = book.color || '#fcfaf5';
+    // Цвет из карточки может прийти из импорта — санитизируем (CSS-инъекция).
+    genCover.style.backgroundColor = sanitizeColor(book.color, '#fcfaf5');
     const textColor = getContrastTextColor(book.color || '#fcfaf5');
     document.getElementById('gen-title').textContent = book.title || '';
     document.getElementById('gen-title').style.color = textColor;
@@ -259,7 +260,7 @@ async function saveDetails() {
                     updated.cabinet = 'read'; updated.slot = emptySlot; moved = true;
                 }
             }
-            await db.books.put(updated);
+            await saveBookRecord(updated);
             if (book.title !== newTitle && typeof propagateBookRename === 'function') {
                 await propagateBookRename(book.id, book.title, newTitle);
             }
@@ -278,7 +279,7 @@ async function saveDetails() {
                 let found = false;
                 list.books = (list.books || []).map(b => { if (b.id === book.id) { found = true; return { ...b, ...stored }; } return b; });
                 list.completed = (list.completed || []).map(b => { if (b.id === book.id) { found = true; return { ...b, ...stored }; } return b; });
-                if (found) { await db.wishlists.put({...list, updatedAt: Date.now()}); break; }
+                if (found) { await saveWishlistRecord({ ...list }); break; }
             }
             await syncWishlistFromDb();
             // Обновляем ссылку на книгу в цели, иначе после сохранения карточка
@@ -425,7 +426,7 @@ function editImpression(idx) {
 // Используется всеми операциями над списками (впечатления, персонажи, цитаты, термины).
 async function persistDetailBook(target, updated) {
     if (target.source === 'library') {
-        await db.books.put(updated);
+        await saveBookRecord(updated);
         await syncLibraryFromDb();
     } else {
         const lists = await getWishlists();
@@ -433,7 +434,7 @@ async function persistDetailBook(target, updated) {
             let found = false;
             list.books = (list.books || []).map(b => { if (b.id === updated.id) { found = true; return updated; } return b; });
             list.completed = (list.completed || []).map(b => { if (b.id === updated.id) { found = true; return updated; } return b; });
-            if (found) { await db.wishlists.put({ ...list, updatedAt: Date.now() }); break; }
+            if (found) { await saveWishlistRecord({ ...list }); break; }
         }
         await syncWishlistFromDb();
     }

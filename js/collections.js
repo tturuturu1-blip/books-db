@@ -19,10 +19,12 @@ async function renderCollections() {
             booksHtml = booksArr.map(entry => {
                 const found = findBookByIdLocal(entry) || findBookByTitleLocal(entry);
                 // Если книга не найдена — не показываем «сырой» id записи.
-                const title = found ? found.book.title : 'Книга недоступна';
-                const cover = found?.book?.cover;
-                if (cover) return `<div class="collection-book-item"><img src="${escapeHtml(cover)}" class="collection-book-cover" alt="" loading="lazy"><div class="collection-book-title">${escapeHtml(title)}</div></div>`;
-                return `<span style="display:inline-block; background:#ddd; padding:2px 8px; border-radius:10px; font-size:12px; margin:2px;">${escapeHtml(title)}</span>`;
+                if (!found) {
+                    return `<span style="display:inline-block; background:#ddd; padding:2px 8px; border-radius:10px; font-size:12px; margin:2px;">${escapeHtml('Книга недоступна')}</span>`;
+                }
+                // Единый helper обложки: цвет санитизируется, разметка не дублируется.
+                const cover = bookCoverHtml(found.book, 'collection-book-cover', { plainText: true, emptyAlt: true });
+                return `<div class="collection-book-item">${cover}<div class="collection-book-title">${escapeHtml(found.book.title)}</div></div>`;
             }).join('');
         }
 
@@ -47,7 +49,7 @@ async function createCollection() {
     const name = document.getElementById('new-collection-name').value.trim();
     if (!name) return;
     try {
-        await db.collections.add({ id: generateUUID(), name, books: [], updatedAt: Date.now() });
+        await createCollectionRecord(name);
         document.getElementById('new-collection-name').value = '';
         await syncCollectionsFromDb(); await renderCollections();
         if (typeof syncAll === 'function') syncAll();
@@ -134,13 +136,12 @@ async function addBookToCollection() {
     const bookId = document.getElementById('col-select-book').value;
     if (!bookId || bookId === 'Нет доступных книг') return;
     try {
-        const col = await db.collections.get(selectedCollectionId);
+        const col = await getCollectionById(selectedCollectionId);
         if (!col) return;
         if (!Array.isArray(col.books)) col.books = [];
         if (!col.books.includes(bookId)) {
             col.books.push(bookId);
-            col.updatedAt = Date.now();
-            await db.collections.put(col);
+            await saveCollectionRecord(col);
             await syncCollectionsFromDb(); await renderCollections();
             if (typeof syncAll === 'function') syncAll();
         }

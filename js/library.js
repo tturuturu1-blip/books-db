@@ -8,6 +8,10 @@ let draggedItem = null;
 let tempSpineImage = '';
 let tempCoverImage = '';
 
+// Иконки кнопки тулбара библиотеки: карандаш ↔ крестик (свернуть/отмена).
+const ICON_TOOLBAR_EDIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>`;
+const ICON_TOOLBAR_CLOSE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
+
 async function renderLibrary() {
     initLibraryFab();
     updateLibraryFabVisibility();
@@ -194,12 +198,12 @@ function renderShelvesView() {
 let shelfSelectionMode = null; // { action: 'move'|'delete', targetCabinet, selected: Set }
 let libraryFabMenuOpen = false;
 
-// --- Плавающая кнопка редактирования библиотеки ---
+// --- Тулбар библиотеки (вместо плавающей кнопки, итерация 12) ---
 function initLibraryFab() {
-    const fab = document.getElementById('library-edit-fab');
-    if (!fab || fab.dataset.bound === '1') return;
-    fab.dataset.bound = '1';
-    fab.addEventListener('click', (e) => {
+    const bar = document.getElementById('library-toolbar-actions');
+    if (!bar || bar.dataset.bound === '1') return;
+    bar.dataset.bound = '1';
+    bar.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-fab]');
         if (!btn) return;
         e.stopPropagation();
@@ -208,21 +212,25 @@ function initLibraryFab() {
 }
 
 function updateLibraryFabVisibility() {
-    const fab = document.getElementById('library-edit-fab');
-    if (!fab) return;
-    const show = state.currentPage === 'library';
-    fab.classList.toggle('hidden', !show);
+    // Тулбар — часть страницы библиотеки; отдельной плавающей кнопки больше нет.
+    updateLibraryFabUI();
 }
 
 function handleLibraryFabClick(action) {
-    if (action === 'edit') { toggleLibraryFabMenu(); return; }
+    if (action === 'edit') {
+        // В режиме выбора та же кнопка (крестик) отменяет выбор.
+        if (shelfSelectionMode) cancelShelfSelection();
+        else toggleLibraryFabMenu();
+        return;
+    }
     if (shelfSelectionMode) {
         if (action === 'move-confirm') performShelfMove();
         else if (action === 'delete-confirm') performShelfDelete();
         else if (action === 'cancel') cancelShelfSelection();
         return;
     }
-    if (action === 'move') openShelfMoveModal();
+    // «Переместить»: сразу выбор книг, шкаф спрашиваем после подтверждения.
+    if (action === 'move') startShelfSelection('move', null);
     else if (action === 'delete') startShelfSelection('delete', null);
 }
 
@@ -239,12 +247,22 @@ function closeLibraryFabMenu() {
 }
 
 function updateLibraryFabUI() {
-    const fab = document.getElementById('library-edit-fab');
-    if (!fab) return;
+    const bar = document.getElementById('library-toolbar-actions');
+    if (!bar) return;
     const sel = shelfSelectionMode;
-    fab.classList.toggle('fab-menu-open', !sel && libraryFabMenuOpen);
-    fab.classList.toggle('fab-selection-move', !!sel && sel.action === 'move');
-    fab.classList.toggle('fab-selection-delete', !!sel && sel.action === 'delete');
+    bar.classList.toggle('fab-menu-open', !sel && libraryFabMenuOpen);
+    bar.classList.toggle('fab-selection-move', !!sel && sel.action === 'move');
+    bar.classList.toggle('fab-selection-delete', !!sel && sel.action === 'delete');
+
+    // «Редактировать» при раскрытии превращается в крестик (свернуть/отмена).
+    const editBtn = document.getElementById('library-edit-btn');
+    if (editBtn) {
+        const expanded = !!sel || libraryFabMenuOpen;
+        editBtn.innerHTML = expanded ? ICON_TOOLBAR_CLOSE : ICON_TOOLBAR_EDIT;
+        editBtn.title = expanded ? 'Свернуть' : 'Редактировать';
+        editBtn.setAttribute('aria-label', editBtn.title);
+        editBtn.classList.toggle('active', expanded);
+    }
 }
 
 // --- Выбор целевого шкафа для перемещения ---
@@ -270,6 +288,12 @@ function closeShelfMoveModal() {
 
 function selectShelfMoveTarget(targetCabinet) {
     closeShelfMoveModal();
+    // Если книги уже выбраны — применяем перенос к текущему выбору.
+    if (shelfSelectionMode && shelfSelectionMode.action === 'move') {
+        shelfSelectionMode.targetCabinet = targetCabinet;
+        performShelfMove();
+        return;
+    }
     startShelfSelection('move', targetCabinet);
 }
 
@@ -279,8 +303,8 @@ function startShelfSelection(action, targetCabinet) {
     libraryFabMenuOpen = false;
     setShelfSelectionUI();
     updateAllBookSelections();
-    if (action === 'move') showToast('Выберите книги во всех шкафах и нажмите кнопку перемещения', 'info');
-    else showToast('Выберите книги во всех шкафах и нажмите кнопку удаления', 'info');
+    if (action === 'move') showToast('Выберите книги и нажмите «Переместить выбранные»', 'info');
+    else showToast('Выберите книги и нажмите «Удалить выбранные»', 'info');
 }
 
 function cancelShelfSelection() {
@@ -317,24 +341,21 @@ async function performShelfMove() {
     if (!shelfSelectionMode || shelfSelectionMode.action !== 'move') return;
     const { targetCabinet, selected } = shelfSelectionMode;
     const ids = Array.from(selected);
-    if (!targetCabinet) return;
     if (ids.length === 0) { showToast('Выберите хотя бы одну книгу', 'error'); return; }
+    // Шкаф выбираем после выбора книг: открываем окно, выбор сохраняется.
+    if (!targetCabinet) { openShelfMoveModal(); return; }
 
     try {
-        const targetBooks = await db.books.where('cabinet').equals(targetCabinet).toArray();
-        // Не учитываем tombstone-записи: их слоты фактически свободны.
-        const usedSlots = new Set(targetBooks.filter(b => !b.deleted).map(b => b.slot));
+        // getBooksByCabinet() уже отфильтровывает tombstone-записи (их слоты свободны).
+        const targetBooks = await getBooksByCabinet(targetCabinet);
+        const usedSlots = new Set(targetBooks.map(b => b.slot));
         const freeSlots = [];
         let s = 0;
         while (freeSlots.length < ids.length) {
             if (!usedSlots.has(s)) freeSlots.push(s);
             s++;
         }
-        await db.transaction('rw', db.books, async () => {
-            for (let i = 0; i < ids.length; i++) {
-                await db.books.update(ids[i], { cabinet: targetCabinet, slot: freeSlots[i], updatedAt: Date.now() });
-            }
-        });
+        await moveBookRecords(ids.map((id, i) => ({ id, cabinet: targetCabinet, slot: freeSlots[i] })));
         await syncLibraryFromDb();
         invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
         cancelShelfSelection();
@@ -355,14 +376,16 @@ async function performShelfDelete() {
     try {
         // Мягкое удаление (tombstone), как и при одиночном удалении: если офлайн,
         // синхронизация удалит книги из облака позже, и они не «воскреснут».
-        // Помечаем записи параллельно, из облака удаляем батчами по 25.
-        await Promise.all(ids.map(id => deleteBookRecord(id)));
+        // Вместе с книгой помечаем её записи календаря, чтобы не оставалось «фантомов».
+        // Из облака удаляем батчами по 25.
+        await Promise.all(ids.map(id => deleteBookWithCalendar(id)));
         if (typeof deleteBookFromCloud === 'function') {
             for (let i = 0; i < ids.length; i += 25) {
                 await Promise.all(ids.slice(i, i + 25).map(id => deleteBookFromCloud(id)));
             }
         }
         await syncLibraryFromDb();
+        await syncCalendarFromDb();
         invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
         cancelShelfSelection();
         await renderLibrary();
@@ -401,7 +424,7 @@ function createBookElement(cabinet, slot, heightClass, bookData) {
             img.alt = book.title || '';
             bookDiv.appendChild(img);
         } else {
-            bookDiv.style.backgroundColor = book.color || '#fcfaf5';
+            bookDiv.style.backgroundColor = sanitizeColor(book.color, '#fcfaf5');
             const contentDiv = document.createElement('div');
             contentDiv.className = 'spine-content';
 
@@ -477,15 +500,9 @@ function renderGridView() {
                     if (typeof openDetails === 'function') openDetails(cab, realIndex);
                 };
 
-                let coverHtml;
-                if (book.cover) {
-                    coverHtml = `<img src="${escapeHtml(book.cover)}" class="grid-book-cover" alt="${escapeHtml(book.title)}" loading="lazy">`;
-                } else {
-                    const textColor = getContrastTextColor(book.color);
-                    coverHtml = `<div class="grid-book-cover" style="background-color:${escapeHtml(book.color || '#eee')}; color:${textColor};">
-                        <span style="font-family:'Playfair Display',serif; font-size:11px; font-weight:600; line-height:1.1; max-height:80%; overflow:hidden; padding:2px; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical;">${escapeHtml(book.title)}</span>
-                    </div>`;
-                }
+                const coverHtml = bookCoverHtml(book, 'grid-book-cover', {
+                    spanStyle: "font-family:'Playfair Display',serif; font-size:11px; font-weight:600; line-height:1.1; max-height:80%; overflow:hidden; padding:2px; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical;"
+                });
                 itemDiv.innerHTML = `${coverHtml}<div class="grid-book-title">${escapeHtml(book.title)}</div>`;
 
                 const checkbox = document.createElement('div');
@@ -512,14 +529,9 @@ async function handleDrop(e, targetCabinet, targetSlot) {
     if (!srcBook) return;
 
     try {
-        if (targetBook) {
-            await db.transaction('rw', db.books, async () => {
-                await db.books.update(srcBook.id, { cabinet: targetCabinet, slot: targetSlot, updatedAt: Date.now() });
-                await db.books.update(targetBook.id, { cabinet: src.cabinet, slot: src.slot, updatedAt: Date.now() });
-            });
-        } else {
-            await db.books.update(srcBook.id, { cabinet: targetCabinet, slot: targetSlot, updatedAt: Date.now() });
-        }
+        const moves = [{ id: srcBook.id, cabinet: targetCabinet, slot: targetSlot }];
+        if (targetBook) moves.push({ id: targetBook.id, cabinet: src.cabinet, slot: src.slot });
+        await moveBookRecords(moves);
         await syncLibraryFromDb();
         invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
         await renderLibrary();
@@ -559,9 +571,12 @@ async function ctxDelete() {
     if (!await showConfirm('Удалить книгу', `Удалить «${book.title}» навсегда?`)) return;
     
     try {
-        await deleteBookRecord(book.id);
+        // Вместе с книгой помечаем её записи календаря (tombstone), чтобы они
+        // не оставались в БД/облаке как невидимые «фантомы».
+        await deleteBookWithCalendar(book.id);
         if (typeof deleteBookFromCloud === 'function') await deleteBookFromCloud(book.id);
         await syncLibraryFromDb();
+        await syncCalendarFromDb();
         invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
         await renderLibrary();
         if (typeof syncAll === 'function') syncAll();
@@ -599,7 +614,7 @@ async function executeMoveToCabinet(targetCab) {
     }
 
     try {
-        await db.books.update(book.id, { cabinet: targetCab, slot: emptySlot, updatedAt: Date.now() });
+        await updateBookRecord(book.id, { cabinet: targetCab, slot: emptySlot });
         await syncLibraryFromDb();
         await renderLibrary();
         if (typeof syncAll === 'function') syncAll();
@@ -621,6 +636,10 @@ function openBookModal(cabinet, slot, isNew, isGrid) {
     state.editContext.isNew = isNew;
     state.editContext.isGrid = isGrid;
     state.bookModalSource = 'library';
+    // Поле выбора шкафа показываем только при добавлении через меню «Добавить».
+    state.editContext.pickCabinet = false;
+    const cabinetField = document.getElementById('book-cabinet-field');
+    if (cabinetField) cabinetField.style.display = 'none';
 
     const book = isNew ? null : state.library[cabinet][slot];
     state.editContext.bookId = book?.id || null;
@@ -870,7 +889,7 @@ const _handleTitleSearchDebounced = debounce(async (input) => {
     const dropdown = input.nextElementSibling;
     if (!dropdown) return;
     if (query.length < 2) { dropdown.classList.remove('show'); return; }
-    if (!cachedDbBooks) {
+    if (!isDbBooksCached()) {
         dropdown.innerHTML = '<div class="suggestion-item" style="color:#888; font-style:italic;">Загрузка базы…</div>';
         dropdown.classList.add('show');
     }
@@ -897,8 +916,17 @@ const _handleTitleSearchDebounced = debounce(async (input) => {
             if (matchBook) {
                 const authorField = matchBook['Автор(ы)'] || matchBook['Автор'] || matchBook['Author'] || '';
                 if (authorField) {
-                    const authorInput = document.querySelector('.book-author-input');
-                    if (authorInput && !authorInput.value.trim()) authorInput.value = String(authorField).split(',')[0].trim();
+                    // Заполняем всех авторов из базы: в пустые поля — по порядку,
+                    // лишних добавляем новыми строками (раньше терялись все, кроме первого).
+                    const authorsList = String(authorField).split(',').map(a => a.trim()).filter(Boolean);
+                    const container = document.getElementById('author-inputs-container');
+                    authorsList.forEach(name => {
+                        const inputs = Array.from(document.querySelectorAll('.book-author-input'));
+                        if (inputs.some(inp => inp.value.trim().toLowerCase() === name.toLowerCase())) return;
+                        const emptyInput = inputs.find(inp => !inp.value.trim());
+                        if (emptyInput) emptyInput.value = name;
+                        else if (container) addAuthorRow(false, name);
+                    });
                 }
             }
         };
@@ -918,15 +946,14 @@ async function renderReadingNow() {
     }
     books.forEach(book => {
         const slotIndex = state.library.reading.indexOf(book);
-        let coverHtml;
-        if (book.cover) {
-            coverHtml = `<img src="${escapeHtml(book.cover)}" style="width:100%;height:100%;object-fit:cover;" loading="lazy" alt="">`;
-        } else {
-            const textColor = getContrastTextColor(book.color);
-            coverHtml = `<div style="background-color:${escapeHtml(book.color || '#eee')}; width:100%; height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:5px; box-sizing:border-box; text-align:center;">
-                <span style="font-family:'Playfair Display',serif; font-size:10px; font-weight:600; color:${textColor}; line-height:1.1; max-height:70%; overflow:hidden;">${escapeHtml(book.title)}</span>
-            </div>`;
-        }
+        // Единый helper обложки: цвет санитизируется, разметка не дублируется.
+        const coverHtml = bookCoverHtml(book, '', {
+            imgStyle: 'width:100%;height:100%;object-fit:cover;',
+            fallbackStyle: "width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:5px;box-sizing:border-box;text-align:center;font-family:'Playfair Display',serif;font-size:10px;font-weight:600;line-height:1.1;overflow:hidden;",
+            plainText: true,
+            emptyAlt: true,
+            defaultBg: '#eee'
+        });
         const card = document.createElement('div');
         card.className = 'reading-now-card';
         card.innerHTML = `
@@ -978,7 +1005,7 @@ async function renderRecommendations() {
         const card = document.createElement('div');
         card.className = 'rec-card';
         card.innerHTML = `
-            <div style="width:30px; height:90px; background:${rec.color}; border-radius:2px; border:1px solid #333; flex-shrink:0;"></div>
+            <div style="width:30px; height:90px; background:${escapeHtml(rec.color)}; border-radius:2px; border:1px solid #333; flex-shrink:0;"></div>
             <div>
                 <h3 style="margin-bottom:5px; font-size:1.1rem;">${escapeHtml(rec.title)}</h3>
                 <p style="margin:0; color:#666; font-size:0.9rem;">${escapeHtml(rec.author)}</p>

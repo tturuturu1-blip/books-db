@@ -55,19 +55,13 @@ async function renderCalendar() {
                 const found = resolveCalendarEntry(entry);
                 if (!found) return;
                 const b = found.book;
-                const title = b.title || '';
-                if (b.cover) {
-                    const img = document.createElement('img');
-                    img.src = b.cover; img.className = 'calendar-mini-cover'; img.alt = ''; img.loading = 'lazy'; img.title = title;
-                    booksDiv.appendChild(img);
-                } else {
-                    const fallback = document.createElement('div');
-                    fallback.className = 'calendar-fallback-spine';
-                    fallback.style.backgroundColor = b.color || '#ccc';
-                    fallback.style.color = getContrastTextColor(b.color);
-                    fallback.textContent = title; fallback.title = title;
-                    booksDiv.appendChild(fallback);
-                }
+                booksDiv.insertAdjacentHTML('beforeend', bookCoverHtml(b, 'calendar-mini-cover', {
+                    fallbackClass: 'calendar-fallback-spine',
+                    defaultBg: '#ccc',
+                    plainText: true,
+                    emptyAlt: true,
+                    imgTitle: true
+                }));
             });
             dayEl.appendChild(booksDiv);
         }
@@ -110,7 +104,30 @@ async function showCalendarEntriesView() {
 
     entries.forEach(entry => {
         const found = resolveCalendarEntry(entry);
-        if (!found) return;
+        if (!found) {
+            // Книга удалена/не найдена: показываем заглушку, чтобы запись можно
+            // было удалить (иначе она «застревает» в БД и облаке незаметно).
+            const rawId = typeof entry === 'string' ? '' : (entry.bookId || '');
+            const rawTitle = typeof entry === 'string' ? entry : (entry.bookTitle || '');
+            const missing = document.createElement('div');
+            missing.className = 'calendar-entry-card';
+            missing.innerHTML = `
+                <div class="calendar-entry-right">
+                    <div class="calendar-entry-icons">
+                        <button class="calendar-entry-icon-btn delete-icon" data-action="delete-entry" data-id="${escapeHtml(rawId)}" data-title="${escapeHtml(rawTitle)}" title="Удалить запись">
+                            <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                        </button>
+                    </div>
+                    <div class="calendar-entry-title">Книга недоступна</div>
+                    <div class="calendar-entry-author">${escapeHtml(rawTitle)}</div>
+                </div>`;
+            missing.querySelector('[data-action]').addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                handleCalendarEntryAction('delete-entry', rawId, rawTitle);
+            });
+            list.appendChild(missing);
+            return;
+        }
         const b = found.book;
         const title = b.title || '';
 
@@ -119,20 +136,24 @@ async function showCalendarEntriesView() {
             coverHtml = `<img src="${escapeHtml(b.cover)}" class="calendar-entry-cover" alt="" loading="lazy">`;
         } else {
             const textColor = getContrastTextColor(b.color);
-            coverHtml = `<div class="calendar-entry-cover" style="background-color:${escapeHtml(b.color || '#eee')}; color:${textColor}; display:flex; align-items:center; justify-content:center; text-align:center; font-size:12px; padding:5px; box-sizing:border-box;">${escapeHtml(title)}</div>`;
+            coverHtml = `<div class="calendar-entry-cover" style="background-color:${sanitizeColor(b.color, '#eee')}; color:${textColor}; display:flex; align-items:center; justify-content:center; text-align:center; font-size:12px; padding:5px; box-sizing:border-box;">${escapeHtml(title)}</div>`;
         }
 
         const dailyProg = b.dailyProgress && b.dailyProgress[selectedCalendarDateStr] ? b.dailyProgress[selectedCalendarDateStr] : { current: 0, total: b.volume || 0 };
-        const percent = dailyProg.total > 0 ? Math.min(100, Math.round((dailyProg.current / dailyProg.total) * 100)) : 0;
-        const progressHtml = dailyProg.total > 0 ? `
+        // «Всего страниц» — приоритет у значения из карточки книги (book.volume).
+        const progressTotal = (b.volume && b.volume > 0) ? b.volume : (dailyProg.total || 0);
+        const progressCurrent = dailyProg.current || 0;
+        const percent = progressTotal > 0 ? Math.min(100, Math.round((progressCurrent / progressTotal) * 100)) : 0;
+        const progressHtml = progressTotal > 0 ? `
             <div class="calendar-entry-progress-container">
                 <div class="calendar-entry-progress-bar">
                     <div class="calendar-entry-progress-fill" style="width:${percent}%;"></div>
                 </div>
-                <div class="calendar-entry-progress-text">${dailyProg.current} / ${dailyProg.total} (${percent}%)</div>
+                <div class="calendar-entry-progress-text">${progressCurrent} / ${progressTotal} (${percent}%)</div>
             </div>` : '';
 
-        const safeId = b.id;
+        // id попадает в HTML-атрибуты: экранируем (защита от инъекции из импорта/облака).
+        const safeId = escapeHtml(b.id || '');
 
         const itemDiv = document.createElement('div');
         itemDiv.className = 'calendar-entry-card';
@@ -165,14 +186,16 @@ async function showCalendarEntriesView() {
         itemDiv.querySelectorAll('[data-action]').forEach(btn => {
             btn.addEventListener('click', (ev) => {
                 ev.stopPropagation();
-                handleCalendarEntryAction(btn.dataset.action, btn.dataset.id);
+                handleCalendarEntryAction(btn.dataset.action, btn.dataset.id, btn.dataset.title);
             });
         });
         list.appendChild(itemDiv);
     });
 }
 
-async function handleCalendarEntryAction(action, bookId) {
+async function handleCalendarEntryAction(action, bookId, bookTitle) {
+    // Удаление «осиротевшей» записи не требует найденной книги.
+    if (action === 'delete-entry') { await calendarEntryDeleteEntry(bookId, bookTitle); return; }
     // getBookById() отфильтровывает tombstone-записи: удалённую книгу открыть нельзя.
     const book = await getBookById(bookId);
     if (!book) return;
@@ -263,7 +286,7 @@ async function saveCalendarPlan() {
 }
 
 async function openProgressModal(bookId) {
-    const book = await db.books.get(bookId);
+    const book = await getBookById(bookId);
     if (!book) return;
     state.progressContext = { bookId, dateStr: selectedCalendarDateStr };
     document.getElementById('progress-book-title').textContent = `«${book.title}» (${formatDateRu(selectedCalendarDateStr)})`;
@@ -285,11 +308,13 @@ async function saveProgress() {
     const total = parseInt(document.getElementById('progress-total-pages').value) || 0;
 
     try {
-        const book = await db.books.get(bookId);
+        const book = await getBookById(bookId);
         if (!book) return;
         const dailyProgress = { ...(book.dailyProgress || {}) };
         dailyProgress[dateStr] = { current, total };
-        await db.books.update(bookId, { dailyProgress, volume: total || book.volume || 0, updatedAt: Date.now() });
+        // book.volume не перезаписываем: «всего страниц» — данные карточки книги
+        // (правило итерации 10), здесь сохраняется только прогресс за дату.
+        await updateBookRecord(bookId, { dailyProgress });
         await syncLibraryFromDb();
         closeProgressModal();
         await showCalendarEntriesView();
@@ -321,11 +346,11 @@ async function saveCalendarImpression() {
     if (!text) return;
     try {
         if (type === 'calendar') {
-            const book = await db.books.get(state.impressionContext.bookId);
+            const book = await getBookById(state.impressionContext.bookId);
             if (!book) { closeAddImpressionModal(); return; }
             const impressions = Array.isArray(book.impressions) ? [...book.impressions] : [];
             impressions.push({ text, date: selectedCalendarDateStr });
-            await db.books.update(book.id, { impressions, updatedAt: Date.now() });
+            await updateBookRecord(book.id, { impressions });
             await syncLibraryFromDb();
             if (typeof syncAll === 'function') syncAll();
         } else if (type === 'details') {
@@ -361,11 +386,11 @@ async function saveCalendarQuote() {
     if (!text) return;
     try {
         if (type === 'calendar') {
-            const book = await db.books.get(state.quoteContext.bookId);
+            const book = await getBookById(state.quoteContext.bookId);
             if (!book) { closeAddQuoteModal(); return; }
             const quotes = Array.isArray(book.quotes) ? [...book.quotes] : [];
             quotes.push({ text, date: selectedCalendarDateStr });
-            await db.books.update(book.id, { quotes, updatedAt: Date.now() });
+            await updateBookRecord(book.id, { quotes });
             await syncLibraryFromDb();
             if (typeof syncAll === 'function') syncAll();
         }
@@ -460,6 +485,27 @@ async function calendarEntryDelete(bookId) {
     try {
         const entries = [...(state.calendar[selectedCalendarDateStr] || [])];
         const idx = entries.findIndex(e => calendarEntryBookId(e) === bookId);
+        if (idx === -1) return;
+        entries.splice(idx, 1);
+        await setCalendarEntries(selectedCalendarDateStr, entries);
+        await syncCalendarFromDb();
+        await renderCalendar();
+        await showCalendarEntriesView();
+        if (typeof syncAll === 'function') syncAll();
+    } catch (err) {
+        showToast('Ошибка удаления: ' + err.message, 'error');
+    }
+}
+
+// Удаляет запись, у которой книга уже не найдена (по id или по названию).
+async function calendarEntryDeleteEntry(bookId, bookTitle) {
+    try {
+        const entries = [...(state.calendar[selectedCalendarDateStr] || [])];
+        const idx = entries.findIndex(e => {
+            if (bookId) return calendarEntryBookId(e) === bookId;
+            const title = typeof e === 'string' ? e : (e.bookTitle || '');
+            return title === bookTitle;
+        });
         if (idx === -1) return;
         entries.splice(idx, 1);
         await setCalendarEntries(selectedCalendarDateStr, entries);

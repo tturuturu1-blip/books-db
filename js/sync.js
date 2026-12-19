@@ -43,6 +43,15 @@ function fromDbBook(r) {
     };
 }
 
+// Время облачной записи с учётом tombstone-метки: сравниваем по более позднему
+// из updated_at и deleted_at (иначе удаление «проиграет» старой правке).
+function remoteTimestamp(r) {
+    if (!r) return 0;
+    const u = r.updated_at ? new Date(r.updated_at).getTime() : 0;
+    const d = r.deleted_at ? new Date(r.deleted_at).getTime() : 0;
+    return Math.max(u, d);
+}
+
 async function syncAll() {
     if (!currentUser || !navigator.onLine || isSyncing) return;
     isSyncing = true;
@@ -68,30 +77,39 @@ async function syncBooks(userId) {
 
     const localBooks = await db.books.toArray(); // включает tombstone-записи (deleted: true)
     const localMap = new Map(localBooks.map(l => [l.id, l]));
+    const remoteMap = new Map(remoteBooks.map(r => [r.id, r]));
 
-    // 1. Обрабатываем локальные tombstone: удаляем книгу из облака и только после
-    // успешного удаления физически убираем запись локально. Если сети нет, запись
-    // останется и удаление повторится при следующей синхронизации — поэтому
-    // удалённая офлайн книга не «воскреснет». Удаляем параллельными батчами.
+    // 1. Локальные tombstone: помечаем строку в облаке deleted_at (физически НЕ
+    // удаляем), чтобы удаление дошло до других устройств. Локально стираем только
+    // после успешной записи в облако — при отсутствии сети повторим позже.
     const tombstones = localBooks.filter(t => t.deleted);
     for (let i = 0; i < tombstones.length; i += 25) {
         const chunk = tombstones.slice(i, i + 25);
-        const results = await Promise.all(chunk.map(t =>
-            supabaseClient.from('books').delete().eq('id', t.id).eq('user_id', userId)
-        ));
-        for (let j = 0; j < chunk.length; j++) {
-            if (!results[j].error) await db.books.delete(chunk[j].id);
-        }
+        const payload = chunk.map(t => {
+            const rec = toDbBook(t, userId);
+            const ts = new Date(t.updatedAt || Date.now()).toISOString();
+            rec.deleted_at = ts;
+            rec.updated_at = ts;
+            return rec;
+        });
+        const { error } = await supabaseClient.from('books').upsert(payload, { onConflict: 'id' });
+        if (error) { console.warn('Не удалось пометить удаление книги в облаке:', error.message); continue; }
+        for (const t of chunk) await db.books.delete(t.id);
     }
 
-    const remoteMap = new Map(remoteBooks.map(r => [r.id, r]));
-
-    // 2. Скачиваем новые/обновлённые книги, кроме помеченных удалёнными локально.
+    // 2. Скачиваем облачные изменения. Облачный tombstone удаляет локальную
+    // запись, если она не новее метки удаления (иначе локальная правка побеждает).
+    const removedByRemote = new Set();
     for (const rBook of remoteBooks) {
         const lBook = localMap.get(rBook.id);
+        const rTime = remoteTimestamp(rBook);
+        if (rBook.deleted_at) {
+            if (lBook && !lBook.deleted && (lBook.updatedAt || 0) > rTime) continue;
+            if (lBook) { await db.books.delete(rBook.id); removedByRemote.add(rBook.id); }
+            continue;
+        }
         if (lBook && lBook.deleted) continue; // не воскрешаем удалённую книгу
-        const rTime = rBook.updated_at ? new Date(rBook.updated_at).getTime() : 0;
-        const lTime = lBook ? lBook.updatedAt : 0;
+        const lTime = lBook ? (lBook.updatedAt || 0) : 0;
         if (!lBook || rTime > lTime) await db.books.put(fromDbBook(rBook));
     }
 
@@ -99,10 +117,15 @@ async function syncBooks(userId) {
     const booksToUpload = [];
     for (const lBook of localBooks) {
         if (lBook.deleted) continue;
+        if (removedByRemote.has(lBook.id)) continue; // удалено облачным tombstone
         const rBook = remoteMap.get(lBook.id);
-        const rTime = rBook && rBook.updated_at ? new Date(rBook.updated_at).getTime() : 0;
+        const rTime = remoteTimestamp(rBook);
         const lTime = lBook.updatedAt || 0;
-        if (!rBook || lTime > rTime) booksToUpload.push(toDbBook(lBook, userId));
+        if (!rBook || lTime > rTime) {
+            const rec = toDbBook(lBook, userId);
+            rec.deleted_at = null; // снимаем облачный tombstone, если он был
+            booksToUpload.push(rec);
+        }
     }
 
     if (booksToUpload.length > 0) {
@@ -118,18 +141,19 @@ async function syncCalendar(userId) {
     if (error) throw error;
 
     const local = await db.calendar.toArray(); // включает tombstone-записи
+    const localById = new Map(local.map(l => [l.id, l]));
 
-    // 1. Tombstone: удаляем запись из облака и только после успешного удаления —
-    // физически локально. Иначе «мёртвые» записи копятся в IndexedDB и Supabase
-    // (в отличие от книг/коллекций/списков, здесь очистки раньше не было).
-    // Если сети нет, запись останется и удаление повторится при следующей синхронизации.
+    // 1. Локальные tombstone → deleted_at в облаке (физически не удаляем),
+    // чтобы удаление распространялось на другие устройства.
     const tombstoneList = local.filter(l => l.deleted);
-    const deletedIds = new Set(tombstoneList.map(l => l.id));
     for (let i = 0; i < tombstoneList.length; i += 25) {
         const chunk = tombstoneList.slice(i, i + 25);
-        const results = await Promise.all(chunk.map(t =>
-            supabaseClient.from('calendar').delete().eq('id', t.id).eq('user_id', userId)
-        ));
+        const results = await Promise.all(chunk.map(t => {
+            const ts = new Date(t.updatedAt || Date.now()).toISOString();
+            return supabaseClient.from('calendar')
+                .update({ deleted: true, deleted_at: ts, updated_at: ts })
+                .eq('id', t.id).eq('user_id', userId);
+        }));
         for (let j = 0; j < chunk.length; j++) {
             if (!results[j].error) await db.calendar.delete(chunk[j].id);
         }
@@ -144,15 +168,16 @@ async function syncCalendar(userId) {
 
     const localBooks = await db.books.toArray();
     const bookById = new Map(localBooks.map(b => [b.id, b]));
+    // Tombstone-книги не индексируем по названию: иначе запись календаря,
+    // оставшаяся без book_id, «прилипнет» к удалённой книге и не будет находиться.
     const idByTitle = new Map();
-    localBooks.forEach(b => { if (b.title) idByTitle.set(b.title, b.id); });
+    localBooks.forEach(b => { if (!b.deleted && b.title) idByTitle.set(b.title, b.id); });
 
-    // Индексы локальных записей по ключу «дата|id» и «дата|название» —
-    // поиск за O(1) вместо перебора массива на каждой записи из облака.
-    // Tombstone-записи не индексируем: не должны «оживлять» удалённую запись.
+    // Индексы «живых» локальных записей по ключу «дата|id» и «дата|название».
+    const aliveLocal = await db.calendar.filter(x => !x.deleted).toArray();
     const localByIdKey = new Map();
     const localByTitleKey = new Map();
-    local.filter(x => !x.deleted).forEach(x => {
+    aliveLocal.forEach(x => {
         if (x.bookId) localByIdKey.set(`${x.date}|${x.bookId}`, x);
         localByTitleKey.set(`${x.date}|${x.bookTitle}`, x);
     });
@@ -164,33 +189,35 @@ async function syncCalendar(userId) {
         return localByTitleKey.get(`${r.date}|${r.book_title}`);
     };
 
-    // 2. Скачиваем/Обновляем из облака (кроме только что удалённых tombstone).
+    // 2. Скачиваем/обновляем из облака; облачный tombstone удаляет локальную
+    // запись, если она не новее метки удаления.
     for (const r of remote) {
-        if (deletedIds.has(r.id)) continue; // не воскрешаем удалённую запись
+        const rTime = remoteTimestamp(r);
+        const isTombstone = !!r.deleted || !!r.deleted_at;
+        if (isTombstone) {
+            const l = localById.get(r.id);
+            if (l && !l.deleted && (l.updatedAt || 0) > rTime) continue;
+            if (l) await db.calendar.delete(r.id);
+            continue;
+        }
         const bookId = r.book_id || idByTitle.get(r.book_title) || '';
         const l = findLocal(r);
-        
         if (!l) {
-            // Нет локально - добавляем
             await db.calendar.add({
                 id: r.id || generateUUID(), date: r.date,
                 bookId, bookTitle: r.book_title || '',
-                updatedAt: r.updated_at ? new Date(r.updated_at).getTime() : Date.now(), deleted: !!r.deleted
+                updatedAt: rTime || Date.now(), deleted: false
             });
-        } else {
-            // Есть локально - проверяем время и флаг удаления
-            const rTime = r.updated_at ? new Date(r.updated_at).getTime() : 0;
-            if (rTime > l.updatedAt) {
-                await db.calendar.update(l.id, { deleted: !!r.deleted, bookId: bookId || l.bookId, updatedAt: rTime });
-            }
+        } else if (rTime > l.updatedAt) {
+            await db.calendar.update(l.id, { bookId: bookId || l.bookId, updatedAt: rTime });
         }
     }
 
-    // 2. Отправляем локальные изменения.
+    // 3. Отправляем локальные изменения (tombstone уже обработаны в шаге 1).
     // ВАЖНО: не используем upsert с onConflict по (user_id,date,book_title),
     // чтобы не зависеть от наличия составного уникального ключа в базе.
     // Есть запись в облаке — обновляем её по id; нет — вставляем новую.
-    const updatedLocal = await db.calendar.toArray();
+    const updatedLocal = await db.calendar.filter(x => !x.deleted).toArray();
     const remoteByIdKey = new Map();
     const remoteByTitleKey = new Map();
     remote.forEach(r => {
@@ -206,23 +233,28 @@ async function syncCalendar(userId) {
     };
     const toInsert = [];
     const toUpdate = [];
-    
+
     for (const l of updatedLocal) {
         const r = findRemote(l);
         const title = l.bookTitle || (l.bookId && bookById.get(l.bookId) ? bookById.get(l.bookId).title : '') || 'Без названия';
         const payload = {
             user_id: userId, date: l.date, book_title: title,
             book_id: l.bookId || null,
-            deleted: l.deleted, updated_at: new Date(l.updatedAt).toISOString()
+            deleted: false,
+            deleted_at: null,
+            updated_at: new Date(l.updatedAt).toISOString()
         };
         if (!useBookId) delete payload.book_id;
-        
+
         if (!r) {
             toInsert.push(payload);
         } else {
-            const rTime = r.updated_at ? new Date(r.updated_at).getTime() : 0;
-            // Обновляем, если локальная запись новее ИЛИ в облаке ещё нет book_id, а локально он есть
-            const needUpdate = l.updatedAt > rTime || (useBookId && l.bookId && r.book_id !== l.bookId);
+            const rTime = remoteTimestamp(r);
+            // Обновляем, если локальная запись новее, в облаке ещё нет book_id,
+            // либо облачная запись помечена удалённой (нужно «оживить»).
+            const needUpdate = l.updatedAt > rTime
+                || (useBookId && l.bookId && r.book_id !== l.bookId)
+                || !!r.deleted || !!r.deleted_at;
             if (needUpdate) toUpdate.push({ id: r.id, payload });
         }
     }
@@ -251,44 +283,61 @@ async function syncCollections(userId) {
     if (error) throw error;
 
     const local = await db.collections.toArray(); // включает tombstone-записи
+    const localById = new Map(local.map(l => [l.id, l]));
 
-    // 1. Tombstone: удаляем коллекцию из облака, и только после этого — физически
-    // локально. Если сети нет, запись останется и удаление повторится позже.
-    // Удаляем параллельными батчами, чтобы не «лестницей» последовательных запросов.
+    // 1. Tombstone → deleted_at в облаке (без физического удаления), чтобы
+    // удаление коллекции дошло до других устройств.
     const tombstoneList = local.filter(l => l.deleted);
-    const deletedIds = new Set(tombstoneList.map(l => l.id));
     for (let i = 0; i < tombstoneList.length; i += 25) {
         const chunk = tombstoneList.slice(i, i + 25);
-        const results = await Promise.all(chunk.map(t =>
-            supabaseClient.from('collections').delete().eq('id', t.id).eq('user_id', userId)
-        ));
-        for (let j = 0; j < chunk.length; j++) {
-            if (!results[j].error) await db.collections.delete(chunk[j].id);
-        }
+        const payload = chunk.map(t => {
+            const ts = new Date(t.updatedAt || Date.now()).toISOString();
+            return {
+                id: t.id, user_id: userId, name: t.name || '',
+                books: Array.isArray(t.books) ? t.books : [],
+                updated_at: ts, deleted_at: ts
+            };
+        });
+        const { error: upErr } = await supabaseClient.from('collections').upsert(payload, { onConflict: 'id' });
+        if (upErr) { console.warn('Не удалось пометить удаление коллекции:', upErr.message); continue; }
+        for (const t of chunk) await db.collections.delete(t.id);
     }
 
-    const aliveLocal = local.filter(l => !l.deleted);
+    const aliveLocal = await db.collections.filter(l => !l.deleted).toArray();
     const localBooks = await db.books.toArray();
-    const bookIds = new Set(localBooks.map(b => b.id));
+    // Tombstone-книги не индексируем: иначе книги коллекции «прилипнут» к
+    // удалённым записям и будут показываться как «Книга недоступна».
+    const aliveBooks = localBooks.filter(b => !b.deleted);
+    const bookIds = new Set(aliveBooks.map(b => b.id));
     const idByTitle = new Map();
-    localBooks.forEach(b => { if (b.title) idByTitle.set(b.title, b.id); });
+    aliveBooks.forEach(b => { if (b.title) idByTitle.set(b.title, b.id); });
     const toIds = (arr) => (arr || []).map(e => bookIds.has(e) ? e : (idByTitle.get(e) || e));
     const localMap = new Map(aliveLocal.map(l => [l.id, l]));
     const remoteMap = new Map(remote.map(r => [r.id, r]));
     const toUpload = [];
+    const removedByRemote = new Set();
 
     for (const r of remote) {
-        if (deletedIds.has(r.id)) continue; // не воскрешаем удалённую коллекцию
+        const rTime = remoteTimestamp(r);
+        if (r.deleted_at) {
+            const l = localById.get(r.id);
+            if (l && !l.deleted && (l.updatedAt || 0) > rTime) continue;
+            if (l) { await db.collections.delete(r.id); removedByRemote.add(r.id); }
+            continue;
+        }
         const l = localMap.get(r.id);
-        const rTime = r.updated_at ? new Date(r.updated_at).getTime() : 0;
         if (!l || rTime > l.updatedAt) await db.collections.put({ id: r.id, name: r.name, books: toIds(r.books), updatedAt: rTime });
     }
 
     for (const l of aliveLocal) {
+        if (removedByRemote.has(l.id)) continue; // удалено облачным tombstone
         const r = remoteMap.get(l.id);
-        const rTime = r && r.updated_at ? new Date(r.updated_at).getTime() : 0;
+        const rTime = remoteTimestamp(r);
         if (!r || l.updatedAt > rTime) {
-            toUpload.push({ id: l.id, user_id: userId, name: l.name, books: l.books, updated_at: new Date(l.updatedAt || Date.now()).toISOString() });
+            toUpload.push({
+                id: l.id, user_id: userId, name: l.name, books: l.books,
+                updated_at: new Date(l.updatedAt || Date.now()).toISOString(), deleted_at: null
+            });
         }
     }
 
@@ -303,38 +352,53 @@ async function syncWishlists(userId) {
     if (error) throw error;
 
     const local = await db.wishlists.toArray(); // включает tombstone-записи
+    const localById = new Map(local.map(l => [l.id, l]));
 
-    // 1. Tombstone: удаляем список из облака, и только после этого — физически локально.
-    // Параллельные батчи вместо последовательных запросов.
+    // 1. Tombstone → deleted_at в облаке (без физического удаления).
     const tombstoneList = local.filter(l => l.deleted);
-    const deletedIds = new Set(tombstoneList.map(l => l.id));
     for (let i = 0; i < tombstoneList.length; i += 25) {
         const chunk = tombstoneList.slice(i, i + 25);
-        const results = await Promise.all(chunk.map(t =>
-            supabaseClient.from('wishlists').delete().eq('id', t.id).eq('user_id', userId)
-        ));
-        for (let j = 0; j < chunk.length; j++) {
-            if (!results[j].error) await db.wishlists.delete(chunk[j].id);
-        }
+        const payload = chunk.map(t => {
+            const ts = new Date(t.updatedAt || Date.now()).toISOString();
+            return {
+                id: t.id, user_id: userId, name: t.name || '',
+                books: Array.isArray(t.books) ? t.books : [],
+                completed: Array.isArray(t.completed) ? t.completed : [],
+                updated_at: ts, deleted_at: ts
+            };
+        });
+        const { error: upErr } = await supabaseClient.from('wishlists').upsert(payload, { onConflict: 'id' });
+        if (upErr) { console.warn('Не удалось пометить удаление списка:', upErr.message); continue; }
+        for (const t of chunk) await db.wishlists.delete(t.id);
     }
 
-    const aliveLocal = local.filter(l => !l.deleted);
+    const aliveLocal = await db.wishlists.filter(l => !l.deleted).toArray();
     const localMap = new Map(aliveLocal.map(l => [l.id, l]));
     const remoteMap = new Map(remote.map(r => [r.id, r]));
     const toUpload = [];
+    const removedByRemote = new Set();
 
     for (const r of remote) {
-        if (deletedIds.has(r.id)) continue; // не воскрешаем удалённый список
+        const rTime = remoteTimestamp(r);
+        if (r.deleted_at) {
+            const l = localById.get(r.id);
+            if (l && !l.deleted && (l.updatedAt || 0) > rTime) continue;
+            if (l) { await db.wishlists.delete(r.id); removedByRemote.add(r.id); }
+            continue;
+        }
         const l = localMap.get(r.id);
-        const rTime = r.updated_at ? new Date(r.updated_at).getTime() : 0;
         if (!l || rTime > l.updatedAt) await db.wishlists.put({ id: r.id, name: r.name, books: r.books || [], completed: r.completed || [], updatedAt: rTime });
     }
 
     for (const l of aliveLocal) {
+        if (removedByRemote.has(l.id)) continue; // удалено облачным tombstone
         const r = remoteMap.get(l.id);
-        const rTime = r && r.updated_at ? new Date(r.updated_at).getTime() : 0;
+        const rTime = remoteTimestamp(r);
         if (!r || l.updatedAt > rTime) {
-            toUpload.push({ id: l.id, user_id: userId, name: l.name, books: l.books, completed: l.completed, updated_at: new Date(l.updatedAt || Date.now()).toISOString() });
+            toUpload.push({
+                id: l.id, user_id: userId, name: l.name, books: l.books, completed: l.completed,
+                updated_at: new Date(l.updatedAt || Date.now()).toISOString(), deleted_at: null
+            });
         }
     }
 
@@ -407,11 +471,12 @@ async function syncSettings(userId) {
 
     if (error) { console.warn('Ошибка настроек:', error.message); }
     else if (remote) {
-        if (remote.goal_books !== undefined) {
+        // goal_books может быть null: раньше в localStorage попадала строка "null".
+        if (remote.goal_books !== undefined && remote.goal_books !== null) {
             const localTime = parseInt(localStorage.getItem('goalUpdatedAt') || '0');
             if (Date.now() - localTime > 5000) {
                 if (String(remote.goal_books) !== localStorage.getItem('readingGoal')) goalChanged = true;
-                localStorage.setItem('readingGoal', remote.goal_books);
+                localStorage.setItem('readingGoal', String(remote.goal_books));
             }
         }
         if (remote.theme) {
@@ -463,12 +528,52 @@ async function syncSettings(userId) {
     }
 }
 
-// Удаляет книгу из облака. Нужно вызывать вместе с локальным удалением,
-// иначе syncBooks() снова скачает книгу из Supabase и она появится в шкафу.
+// Приводит облако в соответствие с локальной базой после импорта резервной копии.
+// Импорт заменяет библиотеку локально, но без этого шага syncAll() снова
+// скачал бы из Supabase книги, которых нет в импортированном файле.
+async function replaceCloudDataWithLocal() {
+    if (typeof currentUser === 'undefined' || !currentUser || !isOnline()) return;
+    const userId = currentUser.id;
+    const chunkSize = 100;
+
+    const removeMissing = async (table, localIds) => {
+        const { data: remote, error } = await supabaseClient.from(table).select('id').eq('user_id', userId);
+        if (error) { console.warn(`Не удалось прочитать ${table}:`, error.message); return; }
+        const localSet = new Set((localIds || []).filter(Boolean));
+        const toDelete = (remote || []).map(r => r.id).filter(id => !localSet.has(id));
+        for (let i = 0; i < toDelete.length; i += chunkSize) {
+            const chunk = toDelete.slice(i, i + chunkSize);
+            const { error: delErr } = await supabaseClient.from(table).delete().eq('user_id', userId).in('id', chunk);
+            if (delErr) console.warn(`Не удалось очистить ${table}:`, delErr.message);
+        }
+    };
+
+    const [books, calendar, collections, wishlists] = await Promise.all([
+        db.books.toArray(), db.calendar.toArray(), db.collections.toArray(), db.wishlists.toArray()
+    ]);
+
+    await removeMissing('books', books.map(b => b.id));
+    await removeMissing('calendar', calendar.map(r => r.id));
+    await removeMissing('collections', collections.map(c => c.id));
+    await removeMissing('wishlists', wishlists.map(w => w.id));
+}
+
+// Помечает книгу удалённой в облаке (deleted_at), а не стирает строку:
+// иначе другое устройство при синхронизации загрузит книгу обратно.
 async function deleteBookFromCloud(id) {
     if (!id) return;
     if (typeof currentUser === 'undefined' || !currentUser || !navigator.onLine) return;
     try {
+        const local = await db.books.get(id);
+        const ts = new Date().toISOString();
+        if (local) {
+            const rec = toDbBook(local, currentUser.id);
+            rec.deleted_at = ts;
+            rec.updated_at = ts;
+            const { error } = await supabaseClient.from('books').upsert(rec, { onConflict: 'id' });
+            if (error) console.warn('Не удалось пометить удаление книги в облаке:', error.message);
+            return;
+        }
         const { error } = await supabaseClient.from('books').delete().eq('id', id).eq('user_id', currentUser.id);
         if (error) console.warn('Не удалось удалить книгу из облака:', error.message);
     } catch (e) {
@@ -476,12 +581,22 @@ async function deleteBookFromCloud(id) {
     }
 }
 
-// Удаляет коллекцию из облака. Без этого syncCollections() снова скачает
-// удалённую коллекцию и она вернётся на страницу.
+// Помечает коллекцию удалённой в облаке (deleted_at).
 async function deleteCollectionFromCloud(id) {
     if (!id) return;
     if (typeof currentUser === 'undefined' || !currentUser || !navigator.onLine) return;
     try {
+        const local = await db.collections.get(id);
+        const ts = new Date().toISOString();
+        if (local) {
+            const { error } = await supabaseClient.from('collections').upsert({
+                id, user_id: currentUser.id, name: local.name || '',
+                books: Array.isArray(local.books) ? local.books : [],
+                updated_at: ts, deleted_at: ts
+            }, { onConflict: 'id' });
+            if (error) console.warn('Не удалось пометить удаление коллекции в облаке:', error.message);
+            return;
+        }
         const { error } = await supabaseClient.from('collections').delete().eq('id', id).eq('user_id', currentUser.id);
         if (error) console.warn('Не удалось удалить коллекцию из облака:', error.message);
     } catch (e) {
@@ -489,11 +604,23 @@ async function deleteCollectionFromCloud(id) {
     }
 }
 
-// Удаляет список желаний из облака (по аналогии с коллекциями).
+// Помечает список желаний удалённым в облаке (deleted_at).
 async function deleteWishlistFromCloud(id) {
     if (!id) return;
     if (typeof currentUser === 'undefined' || !currentUser || !navigator.onLine) return;
     try {
+        const local = await db.wishlists.get(id);
+        const ts = new Date().toISOString();
+        if (local) {
+            const { error } = await supabaseClient.from('wishlists').upsert({
+                id, user_id: currentUser.id, name: local.name || '',
+                books: Array.isArray(local.books) ? local.books : [],
+                completed: Array.isArray(local.completed) ? local.completed : [],
+                updated_at: ts, deleted_at: ts
+            }, { onConflict: 'id' });
+            if (error) console.warn('Не удалось пометить удаление списка в облаке:', error.message);
+            return;
+        }
         const { error } = await supabaseClient.from('wishlists').delete().eq('id', id).eq('user_id', currentUser.id);
         if (error) console.warn('Не удалось удалить список из облака:', error.message);
     } catch (e) {

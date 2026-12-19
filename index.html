@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#d2cbc0">
     <meta name="format-detection" content="telephone=no">
     <title>КниБум</title>
@@ -175,24 +175,43 @@
             <!-- ==================== Библиотека ==================== -->
             <div id="page-library" class="page-content" style="position: relative;">
                 
-                <!-- Кнопки переключения вида -->
-                <div class="view-toggles-container">
-                    <button class="icon-btn active" id="view-shelves-btn" onclick="switchLibraryView('shelves')" title="Книжные полки">
-                        <svg viewBox="0 0 24 24">
-                            <line x1="3" y1="20" x2="21" y2="20"></line>
-                            <rect x="5" y="8" width="3" height="12" rx="1"></rect>
-                            <rect x="10.5" y="4" width="3" height="16" rx="1"></rect>
-                            <rect x="16" y="11" width="3" height="9" rx="1"></rect>
-                        </svg>
-                    </button>
-                    <button class="icon-btn" id="view-grid-btn" onclick="switchLibraryView('grid')" title="Плитка">
-                        <svg viewBox="0 0 24 24">
-                            <rect x="3" y="3" width="7" height="7"></rect>
-                            <rect x="14" y="3" width="7" height="7"></rect>
-                            <rect x="14" y="14" width="7" height="7"></rect>
-                            <rect x="3" y="14" width="7" height="7"></rect>
-                        </svg>
-                    </button>
+                <!-- Тулбар библиотеки: справа «Редактировать», «полки», «плитка» -->
+                <div class="library-toolbar">
+                    <div class="library-toolbar-actions" id="library-toolbar-actions">
+                        <button type="button" class="icon-btn library-tool-btn" data-fab="move" title="Переместить" aria-label="Переместить">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path></svg>
+                        </button>
+                        <button type="button" class="icon-btn library-tool-btn" data-fab="delete" title="Удалить" aria-label="Удалить">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                        </button>
+                        <button type="button" class="icon-btn library-tool-btn" data-fab="move-confirm" title="Переместить выбранные" aria-label="Переместить выбранные">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path></svg>
+                        </button>
+                        <button type="button" class="icon-btn library-tool-btn" data-fab="delete-confirm" title="Удалить выбранные" aria-label="Удалить выбранные">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                        </button>
+                        <button type="button" class="icon-btn library-tool-btn" data-fab="edit" id="library-edit-btn" title="Редактировать" aria-label="Редактировать">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>
+                        </button>
+                    </div>
+                    <div class="view-toggles-container">
+                        <button class="icon-btn active" id="view-shelves-btn" onclick="switchLibraryView('shelves')" title="Книжные полки">
+                            <svg viewBox="0 0 24 24">
+                                <line x1="3" y1="20" x2="21" y2="20"></line>
+                                <rect x="5" y="8" width="3" height="12" rx="1"></rect>
+                                <rect x="10.5" y="4" width="3" height="16" rx="1"></rect>
+                                <rect x="16" y="11" width="3" height="9" rx="1"></rect>
+                            </svg>
+                        </button>
+                        <button class="icon-btn" id="view-grid-btn" onclick="switchLibraryView('grid')" title="Плитка">
+                            <svg viewBox="0 0 24 24">
+                                <rect x="3" y="3" width="7" height="7"></rect>
+                                <rect x="14" y="3" width="7" height="7"></rect>
+                                <rect x="14" y="14" width="7" height="7"></rect>
+                                <rect x="3" y="14" width="7" height="7"></rect>
+                            </svg>
+                        </button>
+                    </div>
                 </div>
 
                 <h1 class="page-title">Моя библиотека</h1>
@@ -511,27 +530,6 @@
                 </div>
             </div>
 
-            <!-- Плавающая кнопка редактирования библиотеки -->
-            <div id="library-edit-fab" class="hidden">
-                <button type="button" class="icon-btn fab-btn" data-fab="move" title="Переместить">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path></svg>
-                </button>
-                <button type="button" class="icon-btn fab-btn" data-fab="delete" title="Удалить">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                </button>
-                <button type="button" class="icon-btn fab-btn" data-fab="move-confirm" title="Переместить выбранные">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path></svg>
-                </button>
-                <button type="button" class="icon-btn fab-btn" data-fab="delete-confirm" title="Удалить выбранные">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                </button>
-                <button type="button" class="icon-btn fab-btn" data-fab="cancel" title="Отмена">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                </button>
-                <button type="button" class="icon-btn fab-btn" data-fab="edit" title="Редактировать">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>
-                </button>
-            </div>
         </div>
 
         <!-- Постоянная панель навигации: снизу на мобильных, справа на десктопе -->
@@ -544,9 +542,8 @@
                 <svg viewBox="0 0 24 24"><line x1="3" y1="20" x2="21" y2="20"></line><rect x="5" y="8" width="3" height="12" rx="1"></rect><rect x="10.5" y="4" width="3" height="16" rx="1"></rect><rect x="16" y="11" width="3" height="9" rx="1"></rect></svg>
                 <span>Библиотека</span>
             </button>
-            <button class="nav-item nav-item-add" onclick="handleNavAdd()" title="Добавить">
+            <button class="nav-item nav-item-add" id="nav-add-btn" onclick="openAddMenu()" title="Добавить" aria-label="Добавить">
                 <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                <span>Добавить</span>
             </button>
             <button class="nav-item" data-page="calendar" onclick="navigateTo('calendar')">
                 <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
@@ -577,7 +574,7 @@
     </div>
 
     <div class="modal-overlay" id="custom-confirm-modal">
-        <div class="modal" style="max-width: 400px; text-align: center;">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title" style="max-width: 400px; text-align: center;">
             <h2 id="confirm-title" style="margin-bottom: 15px;">Подтверждение</h2>
             <p id="confirm-text" style="margin-bottom: 25px; line-height: 1.5;"></p>
             <div class="btn-group" style="justify-content: center;">
@@ -778,6 +775,24 @@
             <button class="modal-close-x" onclick="closeBookModal()">✕</button>
             <h2 id="book-modal-title">Добавить книгу</h2>
 
+            <!-- Выбор шкафа (показывается при добавлении через кнопку «Добавить») -->
+            <div class="form-group" id="book-cabinet-field" style="display: none;">
+                <label>Шкаф</label>
+                <div class="custom-select-wrapper" id="book-cabinet-select">
+                    <div class="custom-select-trigger" onclick="toggleCustomDropdown(event, 'book-cabinet-select')">
+                        <span id="book-cabinet-selected-text">Читаю</span>
+                        <svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg>
+                    </div>
+                    <div class="custom-select-options" id="book-cabinet-options">
+                        <div class="custom-select-option" onclick="selectBookCabinet(event, 'reading')">Читаю</div>
+                        <div class="custom-select-option" onclick="selectBookCabinet(event, 'read')">Прочитано</div>
+                        <div class="custom-select-option" onclick="selectBookCabinet(event, 'planned')">В планах</div>
+                        <div class="custom-select-option" onclick="selectBookCabinet(event, 'paused')">На паузе</div>
+                        <div class="custom-select-option" onclick="selectBookCabinet(event, 'dropped')">Брошено</div>
+                    </div>
+                </div>
+            </div>
+
             <div class="form-group author-wrapper">
                 <label>Название</label>
                 <div class="author-input-wrap">
@@ -912,7 +927,62 @@
         <div class="context-option" onclick="closeActionsModal(); document.getElementById('import-file').click()">Импорт данных</div>
         <div class="context-option danger" onclick="logoutFromActions()">Выйти</div>
     </div>
+
+    <!-- Меню кнопки «Добавить» (книга / цитата / впечатление / прогресс) -->
+    <div id="add-menu">
+        <div class="context-option" onclick="addMenuChoose('book')">Книга</div>
+        <div class="context-option" onclick="addMenuChoose('quote')">Цитата</div>
+        <div class="context-option" onclick="addMenuChoose('impression')">Впечатление</div>
+        <div class="context-option" onclick="addMenuChoose('progress')">Прогресс чтения</div>
+    </div>
+
     <input type="file" id="import-file" accept=".json" onchange="importData(event)">
+
+    <!-- Объединённая модалка: выбор книги + данные (цитата / впечатление / прогресс) -->
+    <div class="modal-overlay" id="nav-add-entry-modal">
+        <div class="modal">
+            <button class="modal-close-x" onclick="closeNavAddEntry()">✕</button>
+            <h2 id="nav-add-entry-title">Добавить</h2>
+            <div class="form-group">
+                <label>Книга</label>
+                <div class="custom-select-wrapper" id="nav-add-book-select">
+                    <div class="custom-select-trigger" onclick="toggleCustomDropdown(event, 'nav-add-book-select')">
+                        <span id="nav-add-book-selected-text">-- Выберите книгу --</span>
+                        <svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg>
+                    </div>
+                    <div class="custom-select-options" id="nav-add-book-options"></div>
+                </div>
+                <input type="hidden" id="nav-add-book-value" value="">
+            </div>
+            <div class="form-group" id="nav-add-quote-field" style="display: none;">
+                <label>Текст цитаты</label>
+                <textarea id="nav-add-quote-text" placeholder="Введите текст..."></textarea>
+            </div>
+            <div class="form-group" id="nav-add-impression-field" style="display: none;">
+                <label>Впечатление</label>
+                <textarea id="nav-add-impression-text" placeholder="Ваши впечатления..." style="min-height: 150px; resize: none;"></textarea>
+            </div>
+            <div id="nav-add-progress-fields" style="display: none;">
+                <div class="nav-progress-book">
+                    <div class="nav-progress-cover" id="nav-progress-cover">
+                        <div class="nav-progress-cover-empty">Обложка</div>
+                    </div>
+                    <div class="nav-progress-body">
+                        <input type="range" id="nav-add-progress-slider" class="nav-progress-slider" min="0" max="0" value="0" step="1" disabled oninput="onNavProgressSlider(this.value)">
+                        <div class="nav-progress-text" id="nav-add-progress-text">0 / 0 (0%)</div>
+                        <div class="form-group nav-progress-input-group">
+                            <label>Прочитано страниц</label>
+                            <input type="number" id="nav-add-progress-current" placeholder="Введите число..." min="0" oninput="onNavProgressInput(this.value)">
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="btn-group">
+                <button class="btn-cancel" onclick="closeNavAddEntry()">Отмена</button>
+                <button class="btn-save" onclick="saveNavAddEntry()">Сохранить</button>
+            </div>
+        </div>
+    </div>
 
     <div id="toast-container"></div>
 

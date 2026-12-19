@@ -137,6 +137,30 @@ async function deleteBookRecord(id) {
     await db.books.update(id, { deleted: true, updatedAt: Date.now() });
 }
 
+// Помечает записи календаря удалённой книги как tombstone: иначе они остаются
+// «фантомами» в IndexedDB/облаке и не отображаются (книгу уже не найти).
+async function deleteCalendarEntriesForBook(bookId, bookTitle) {
+    const now = Date.now();
+    const records = new Map();
+    if (bookId) {
+        (await db.calendar.where('bookId').equals(bookId).toArray()).forEach(r => records.set(r.id, r));
+    }
+    if (bookTitle) {
+        (await db.calendar.where('bookTitle').equals(bookTitle).toArray()).forEach(r => records.set(r.id, r));
+    }
+    for (const r of records.values()) {
+        if (!r.deleted) await db.calendar.update(r.id, { deleted: true, updatedAt: now });
+    }
+}
+
+// Удаление книги «каскадом»: tombstone книги и связанных записей календаря.
+async function deleteBookWithCalendar(id) {
+    if (!id) return;
+    const book = await db.books.get(id);
+    await deleteBookRecord(id);
+    if (book) await deleteCalendarEntriesForBook(book.id, book.title);
+}
+
 async function repairSlots(cabinet) {
     const books = await getBooksByCabinet(cabinet);
     const usedSlots = new Set();
@@ -150,6 +174,21 @@ async function repairSlots(cabinet) {
         while (usedSlots.has(freeSlot)) freeSlot++;
         usedSlots.add(freeSlot);
         await db.books.update(book.id, { slot: freeSlot, updatedAt: Date.now() });
+    }
+}
+
+// Выравнивает слоты только при реальном конфликте. Обычные вызовы (возврат на
+// вкладку, сохранение) больше не перезаписывают книги без необходимости.
+async function repairSlotsIfNeeded() {
+    for (const cab of CABINETS) {
+        const books = await getBooksByCabinet(cab);
+        const used = new Set();
+        let needRepair = false;
+        for (const book of books) {
+            if (book.slot == null || book.slot < 0 || used.has(book.slot)) { needRepair = true; break; }
+            used.add(book.slot);
+        }
+        if (needRepair) await repairSlots(cab);
     }
 }
 
@@ -240,6 +279,8 @@ let cachedDbBooks = null;
 let dbFetchPromise = null;
 // Сбрасывает кэш базы book_info.xlsx (например, при выходе из аккаунта).
 function resetDbBooksCache() { cachedDbBooks = null; dbFetchPromise = null; }
+// Для UI: не обращаемся к внутренней переменной кэша напрямую.
+function isDbBooksCached() { return !!cachedDbBooks; }
 async function fetchDbBooks(forceReload = false) {
     if (forceReload) { cachedDbBooks = null; dbFetchPromise = null; }
     if (cachedDbBooks) return cachedDbBooks;
@@ -275,22 +316,50 @@ async function dumpAllData() {
 
 async function replaceAllData(data) {
     if (!data || typeof data !== 'object') throw new Error('Некорректный формат файла');
-    const books = Array.isArray(data.books) ? data.books : [];
-    const calendarRecords = Array.isArray(data.calendarRecords) ? data.calendarRecords : (Array.isArray(data.calendar) ? data.calendar : []);
-    const collections = Array.isArray(data.collections) ? data.collections : [];
-    const wishlists = Array.isArray(data.wishlists) ? data.wishlists : [];
     const now = Date.now();
+    // Нормализуем книги: у старых/повреждённых бэкапов может не быть id и updatedAt,
+    // из-за чего bulkPut по keyPath 'id' падал бы, а записи терялись.
+    const rawBooks = Array.isArray(data.books) ? data.books : [];
+    const books = rawBooks.filter(b => b && typeof b === 'object').map(b => ({
+        ...b,
+        id: b.id || generateUUID(),
+        createdAt: b.createdAt || now,
+        updatedAt: b.updatedAt || b.createdAt || now
+    }));
+    const rawCalendar = Array.isArray(data.calendarRecords) ? data.calendarRecords : (Array.isArray(data.calendar) ? data.calendar : []);
+    // Коллекции и списки тоже нормализуем: запись без id валит bulkPut по keyPath 'id',
+    // и импорт откатывался целиком (частая ситуация на старых бэкапах).
+    const collections = (Array.isArray(data.collections) ? data.collections : [])
+        .filter(c => c && typeof c === 'object')
+        .map(c => ({
+            ...c,
+            id: c.id || generateUUID(),
+            name: c.name || '',
+            books: Array.isArray(c.books) ? c.books : [],
+            updatedAt: c.updatedAt || now
+        }));
+    const wishlists = (Array.isArray(data.wishlists) ? data.wishlists : [])
+        .filter(w => w && typeof w === 'object')
+        .map(w => ({
+            ...w,
+            id: w.id || generateUUID(),
+            name: w.name || '',
+            books: Array.isArray(w.books) ? w.books : [],
+            completed: Array.isArray(w.completed) ? w.completed : [],
+            updatedAt: w.updatedAt || now
+        }));
 
     // Миграция календаря в формат с привязкой к id книги
     const bookByTitle = new Map();
     books.forEach(b => { if (b && b.title && b.id) bookByTitle.set(b.title, b.id); });
 
     let normalizedCalendar = [];
-    if (calendarRecords.length > 0 && calendarRecords[0].books) {
+    if (rawCalendar.length > 0 && rawCalendar[0] && rawCalendar[0].books) {
         // Старый формат: { date, books: [titles] }
-        for (const entry of calendarRecords) {
+        for (const entry of rawCalendar) {
             if (!entry || !entry.date || !Array.isArray(entry.books)) continue;
             for (const title of entry.books) {
+                if (!title) continue;
                 normalizedCalendar.push({
                     id: generateUUID(), date: entry.date,
                     bookId: bookByTitle.get(title) || '', bookTitle: title,
@@ -299,10 +368,16 @@ async function replaceAllData(data) {
             }
         }
     } else {
-        normalizedCalendar = calendarRecords.map(r => ({
-            ...r,
-            bookId: r.bookId || (r.bookTitle ? (bookByTitle.get(r.bookTitle) || '') : '')
-        }));
+        normalizedCalendar = rawCalendar
+            .filter(r => r && typeof r === 'object' && r.date)
+            .map(r => ({
+                ...r,
+                id: r.id || generateUUID(),
+                bookTitle: r.bookTitle || '',
+                bookId: r.bookId || (r.bookTitle ? (bookByTitle.get(r.bookTitle) || '') : ''),
+                updatedAt: r.updatedAt || now,
+                deleted: !!r.deleted
+            }));
     }
 
     await db.transaction('rw', [db.books, db.calendar, db.collections, db.wishlists, db.meta], async () => {
@@ -327,7 +402,15 @@ async function initDb() {
                 if (backup) localStorage.setItem(EMERGENCY_BACKUP_KEY, JSON.stringify(backup));
             } catch (e) {}
             await db.delete(); await db.open();
-        } else { return; }
+        } else {
+            // Раньше здесь был молчаливый return: приложение продолжало работать
+            // с нерабочей БД и падало позже без объяснения причины.
+            console.error('[DB] Не удалось открыть локальную базу:', error);
+            if (typeof showToast === 'function') {
+                showToast('Не удалось открыть локальную базу. Перезагрузите страницу.', 'error');
+            }
+            return;
+        }
     }
     // Дефолтный список здесь НЕ создаём: сначала нужна синхронизация, иначе у
     // существующего пользователя на новом устройстве появится дубль «Хочу купить».
@@ -433,4 +516,56 @@ async function propagateBookRename(bookId, oldTitle, newTitle) {
         });
         if (changed) await db.collections.update(c.id, { books: newBooks, updatedAt: now });
     }
+}
+
+// ============================================================
+// ОБЁРТКИ ДЛЯ UI (весь доступ к данным — через db.js)
+// ============================================================
+
+async function getWishlistById(id) {
+    const w = id ? await db.wishlists.get(id) : null;
+    return (w && !w.deleted) ? w : null;
+}
+async function createWishlistRecord(name) {
+    const record = { id: generateUUID(), name, books: [], completed: [], updatedAt: Date.now() };
+    await db.wishlists.add(record);
+    return record.id;
+}
+async function saveWishlistRecord(list) {
+    if (!list || !list.id) return;
+    list.updatedAt = Date.now();
+    await db.wishlists.put(list);
+}
+
+async function getCollectionById(id) {
+    const c = id ? await db.collections.get(id) : null;
+    return (c && !c.deleted) ? c : null;
+}
+async function createCollectionRecord(name) {
+    const record = { id: generateUUID(), name, books: [], updatedAt: Date.now() };
+    await db.collections.add(record);
+    return record.id;
+}
+async function saveCollectionRecord(col) {
+    if (!col || !col.id) return;
+    col.updatedAt = Date.now();
+    await db.collections.put(col);
+}
+
+// Обновляет поля книги и её updatedAt (единая точка записи из UI).
+async function updateBookRecord(id, changes) {
+    if (!id) return;
+    await db.books.update(id, { ...changes, updatedAt: Date.now() });
+}
+
+// Перемещает книги между шкафами/слотами в одной транзакции.
+// moves: [{ id, cabinet, slot }]
+async function moveBookRecords(moves) {
+    if (!Array.isArray(moves) || moves.length === 0) return;
+    await db.transaction('rw', db.books, async () => {
+        for (const m of moves) {
+            if (!m || !m.id) continue;
+            await db.books.update(m.id, { cabinet: m.cabinet, slot: m.slot, updatedAt: Date.now() });
+        }
+    });
 }

@@ -38,6 +38,7 @@ async function renderWishlist() {
         const books = Array.isArray(list.books) ? list.books : [];
         if (books.length === 0) grid.innerHTML = '<div style="font-size:12px; color:#888; width:100%; padding:10px 0;">Пусто</div>';
         else grid.innerHTML = books.map(book => createWishlistBookHtml(list.id, book, false)).join('');
+        _bindWishlistGrid(grid);
         card.appendChild(grid);
 
         const completed = Array.isArray(list.completed) ? list.completed : [];
@@ -49,6 +50,7 @@ async function renderWishlist() {
             const g = document.createElement('div');
             g.className = 'wishlist-books-grid';
             g.innerHTML = completed.map(book => createWishlistBookHtml(list.id, book, true)).join('');
+            _bindWishlistGrid(g);
             card.appendChild(g);
         }
         container.appendChild(card);
@@ -57,27 +59,48 @@ async function renderWishlist() {
 
 function createWishlistBookHtml(listId, book, isCompleted) {
     const title = escapeHtml(book.title || '');
-    const bookId = book.id;
-    let coverHtml;
-    if (book.cover) coverHtml = `<img src="${escapeHtml(book.cover)}" class="wishlist-cover" alt="${title}" loading="lazy">`;
-    else coverHtml = `<div class="wishlist-cover" style="background-color:#eee; color:#333;"><span style="font-family:'Playfair Display',serif; font-size:9px; font-weight:600; line-height:1.1; max-height:80%; overflow:hidden; text-align:center; padding:2px;">${title}</span></div>`;
+    // id/listId идут в HTML-атрибуты — экранируем и не вставляем в inline-обработчики
+    // (защита от инъекции через импортированные/облачные данные).
+    const bookId = escapeHtml(book.id || '');
+    const listAttr = escapeHtml(listId || '');
+    const coverHtml = bookCoverHtml(book, 'wishlist-cover', {
+        fixedBg: '#eee',
+        fixedColor: '#333',
+        spanStyle: "font-family:'Playfair Display',serif; font-size:9px; font-weight:600; line-height:1.1; max-height:80%; overflow:hidden; text-align:center; padding:2px;"
+    });
 
-    const checkboxHtml = isCompleted
-        ? `<div class="wishlist-checkbox checked" onclick="event.stopPropagation(); moveToUncompleted('${listId}', '${bookId}')" title="Вернуть"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></div>`
-        : `<div class="wishlist-checkbox" onclick="event.stopPropagation(); moveToCompleted('${listId}', '${bookId}')" title="Отметить как выполнено"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></div>`;
+    const checkAct = isCompleted ? 'uncomplete' : 'complete';
+    const checkTitle = isCompleted ? 'Вернуть' : 'Отметить как выполнено';
+    const checkedClass = isCompleted ? ' checked' : '';
 
     return `<div class="wishlist-book-item">
-        ${checkboxHtml}
-        <div onclick="openWishlistContextMenu(event, '${listId}', '${bookId}')">${coverHtml}</div>
+        <div class="wishlist-checkbox${checkedClass}" data-act="${checkAct}" data-list-id="${listAttr}" data-book-id="${bookId}" title="${checkTitle}"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
+        <div data-act="menu" data-list-id="${listAttr}" data-book-id="${bookId}">${coverHtml}</div>
         <div class="wishlist-book-title">${title}</div>
     </div>`;
+}
+
+// Делегирование кликов в сетке списка (работает для всех карточек сразу).
+function _bindWishlistGrid(grid) {
+    if (!grid) return;
+    grid.onclick = (e) => {
+        const el = e.target.closest('[data-act]');
+        if (!el) return;
+        const listId = el.dataset.listId;
+        const bookId = el.dataset.bookId;
+        const act = el.dataset.act;
+        if (act === 'menu') { openWishlistContextMenu(e, listId, bookId); return; }
+        e.stopPropagation();
+        if (act === 'complete') moveToCompleted(listId, bookId);
+        else if (act === 'uncomplete') moveToUncompleted(listId, bookId);
+    };
 }
 
 async function createWishlist() {
     const name = document.getElementById('new-wishlist-name').value.trim();
     if (!name) return;
     try {
-        await db.wishlists.add({ id: generateUUID(), name, books: [], completed: [], updatedAt: Date.now() });
+        await createWishlistRecord(name);
         document.getElementById('new-wishlist-name').value = '';
         await syncWishlistFromDb();
         await renderWishlist();
@@ -111,15 +134,14 @@ async function deleteWishlist(listId) {
 
 async function moveToCompleted(listId, bookId) {
     try {
-        const list = await db.wishlists.get(listId);
+        const list = await getWishlistById(listId);
         if (!list) return;
         const idx = (list.books || []).findIndex(b => b.id === bookId);
         if (idx === -1) return;
         const [book] = list.books.splice(idx, 1);
         if (!Array.isArray(list.completed)) list.completed = [];
         list.completed.push(book);
-        list.updatedAt = Date.now();
-        await db.wishlists.put(list);
+        await saveWishlistRecord(list);
         await syncWishlistFromDb();
         await renderWishlist();
         if (typeof syncAll === 'function') syncAll();
@@ -128,15 +150,14 @@ async function moveToCompleted(listId, bookId) {
 
 async function moveToUncompleted(listId, bookId) {
     try {
-        const list = await db.wishlists.get(listId);
+        const list = await getWishlistById(listId);
         if (!list || !Array.isArray(list.completed)) return;
         const idx = list.completed.findIndex(b => b.id === bookId);
         if (idx === -1) return;
         const [book] = list.completed.splice(idx, 1);
         if (!Array.isArray(list.books)) list.books = [];
         list.books.push(book);
-        list.updatedAt = Date.now();
-        await db.wishlists.put(list);
+        await saveWishlistRecord(list);
         await syncWishlistFromDb();
         await renderWishlist();
         if (typeof syncAll === 'function') syncAll();
@@ -197,8 +218,8 @@ function ctxWishlistMove() {
 
 async function executeMoveWishlistToList(sourceListId, bookId, targetListId) {
     try {
-        const src = await db.wishlists.get(sourceListId);
-        const target = await db.wishlists.get(targetListId);
+        const src = await getWishlistById(sourceListId);
+        const target = await getWishlistById(targetListId);
         if (!src || !target) return;
         let book = (src.books || []).find(b => b.id === bookId);
         if (book) src.books = src.books.filter(b => b.id !== bookId);
@@ -208,9 +229,10 @@ async function executeMoveWishlistToList(sourceListId, bookId, targetListId) {
         }
         if (!book) return;
         if (!Array.isArray(target.books)) target.books = [];
-        if (!target.books.some(b => b.title === book.title)) target.books.push(book);
-        src.updatedAt = Date.now(); target.updatedAt = Date.now();
-        await db.wishlists.put(src); await db.wishlists.put(target);
+        // Дубликат проверяем по id, а не по названию: у разных книг бывают
+        // одинаковые названия, а повторный перенос создавал копии.
+        if (!target.books.some(b => b.id === book.id)) target.books.push(book);
+        await saveWishlistRecord(src); await saveWishlistRecord(target);
         await syncWishlistFromDb(); await renderWishlist();
         if (typeof syncAll === 'function') syncAll();
     } catch (err) { console.error(err); }
@@ -221,12 +243,11 @@ async function ctxWishlistDelete() {
     document.getElementById('wishlist-context-menu').classList.remove('show');
     const { listId, bookId } = wishlistContext;
     try {
-        const list = await db.wishlists.get(listId);
+        const list = await getWishlistById(listId);
         if (!list) return;
         if (Array.isArray(list.books)) list.books = list.books.filter(b => b.id !== bookId);
         if (Array.isArray(list.completed)) list.completed = list.completed.filter(b => b.id !== bookId);
-        list.updatedAt = Date.now();
-        await db.wishlists.put(list);
+        await saveWishlistRecord(list);
         await syncWishlistFromDb(); await renderWishlist();
         if (typeof syncAll === 'function') syncAll();
     } catch (err) { console.error(err); }
@@ -236,6 +257,10 @@ async function ctxWishlistDelete() {
 function openWishlistBookModal(listId, bookId = null) {
     editingWishlistBookContext = { listId, bookId };
     state.bookModalSource = 'wishlist';
+    // В списках желаний выбор шкафа не нужен.
+    state.editContext.pickCabinet = false;
+    const cabinetField = document.getElementById('book-cabinet-field');
+    if (cabinetField) cabinetField.style.display = 'none';
     const isEdit = bookId !== null;
     document.getElementById('book-modal-title').textContent = isEdit ? 'Редактировать книгу' : 'Добавить книгу';
 
@@ -277,7 +302,7 @@ async function saveWishlistBook() {
     const isEdit = bookId !== null;
 
     try {
-        const list = await db.wishlists.get(listId);
+        const list = await getWishlistById(listId);
         if (!list) return;
 
         if (isEdit) {
@@ -288,8 +313,7 @@ async function saveWishlistBook() {
             if (!Array.isArray(list.books)) list.books = [];
             list.books.push({ id: generateUUID(), title, author: authors.join(', '), cover: coverUrl });
         }
-        list.updatedAt = Date.now();
-        await db.wishlists.put(list);
+        await saveWishlistRecord(list);
         await syncWishlistFromDb(); await renderWishlist(); closeBookModal();
         if (typeof syncAll === 'function') syncAll();
     } catch (err) { showToast('Ошибка сохранения: ' + err.message, 'error'); }
@@ -308,12 +332,12 @@ async function saveEditedListName() {
 
     try {
         if (target.type === 'collection') {
-            const col = await db.collections.get(target.id);
-            if (col) { col.name = newName; col.updatedAt = Date.now(); await db.collections.put(col); }
+            const col = await getCollectionById(target.id);
+            if (col) { col.name = newName; await saveCollectionRecord(col); }
             await syncCollectionsFromDb(); await renderCollections();
         } else if (target.type === 'wishlist') {
-            const list = await db.wishlists.get(target.id);
-            if (list) { list.name = newName; list.updatedAt = Date.now(); await db.wishlists.put(list); }
+            const list = await getWishlistById(target.id);
+            if (list) { list.name = newName; await saveWishlistRecord(list); }
             await syncWishlistFromDb(); await renderWishlist();
         }
         closeEditListNameModal();

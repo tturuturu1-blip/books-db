@@ -140,20 +140,14 @@ function _renderRatingsChart(readBooks) {
     });
 }
 
-function _renderGenresChart(readBooks) {
-    const id = 'chart-genres';
+// Общий рендер круговой диаграммы по подсчитанным категориям (жанры/форматы).
+function _renderCategoryChart(id, counts, emptyMessage, limit = Infinity) {
     _destroyChart(id);
     const canvas = document.getElementById(id);
     if (!canvas) return;
 
-    const counts = {};
-    readBooks.forEach(b => {
-        if (!Array.isArray(b.genres)) return;
-        b.genres.forEach(g => { if (g) counts[g] = (counts[g] || 0) + 1; });
-    });
-
-    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 8);
-    if (sorted.length === 0) { _renderEmptyChart(canvas, 'Нет данных по жанрам'); return; }
+    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, limit);
+    if (sorted.length === 0) { _renderEmptyChart(canvas, emptyMessage); return; }
 
     _chartInstances[id] = new Chart(canvas.getContext('2d'), {
         type: 'doughnut',
@@ -165,30 +159,23 @@ function _renderGenresChart(readBooks) {
     });
 }
 
-function _renderFormatsChart(readBooks) {
-    const id = 'chart-formats';
-    _destroyChart(id);
-    const canvas = document.getElementById(id);
-    if (!canvas) return;
+function _renderGenresChart(readBooks) {
+    const counts = {};
+    readBooks.forEach(b => {
+        if (!Array.isArray(b.genres)) return;
+        b.genres.forEach(g => { if (g) counts[g] = (counts[g] || 0) + 1; });
+    });
+    _renderCategoryChart('chart-genres', counts, 'Нет данных по жанрам', 8);
+}
 
+function _renderFormatsChart(readBooks) {
     const counts = {};
     readBooks.forEach(b => {
         const format = (b.format || '').trim();
         if (!format) return;
         format.split(',').map(f => f.trim()).filter(Boolean).forEach(f => { counts[f] = (counts[f] || 0) + 1; });
     });
-
-    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-    if (sorted.length === 0) { _renderEmptyChart(canvas, 'Нет данных по форматам'); return; }
-
-    _chartInstances[id] = new Chart(canvas.getContext('2d'), {
-        type: 'doughnut',
-        data: {
-            labels: sorted.map(e => e[0]),
-            datasets: [{ data: sorted.map(e => e[1]), backgroundColor: CHART_COLORS.slice(0, sorted.length), borderColor: '#fcfaf5', borderWidth: 2 }]
-        },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { boxWidth: 12, font: { size: 11 } } } } }
-    });
+    _renderCategoryChart('chart-formats', counts, 'Нет данных по форматам');
 }
 
 function _renderEmptyChart(canvas, message) {

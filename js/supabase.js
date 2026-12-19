@@ -17,6 +17,13 @@ let _lastUserId = null;
 // Флаг: идёт переход в приложение после входа (защита от повторного запуска).
 let _authTransitionInProgress = false;
 
+// Флаг выхода: пока он поднят, app.js не должен синхронизироваться/рендерить,
+// иначе обработчики visibilitychange гоняются с очисткой локальной базы.
+let isLoggingOut = false;
+
+// Защита от повторной проверки сессии при нескольких событиях подряд.
+let _sessionCheckInProgress = false;
+
 // ============================================================
 // ИНИЦИАЛИЗАЦИЯ (вызывается один раз при загрузке страницы)
 // ============================================================
@@ -44,12 +51,17 @@ function initAuth() {
 
     // Проверяем сессию при возврате на вкладку
     document.addEventListener('visibilitychange', async () => {
-        if (document.visibilityState === 'visible' && currentUser) {
+        if (document.visibilityState !== 'visible' || !currentUser || _sessionCheckInProgress) return;
+        _sessionCheckInProgress = true;
+        try {
             const { data: { session }, error } = await supabaseClient.auth.getSession();
-            if (error || !session) {
+            // Пока шёл запрос, пользователь мог сам выйти или сменить аккаунт.
+            if ((error || !session) && currentUser && !isLoggingOut) {
                 showToast('Сессия истекла. Войдите заново.', 'error');
                 await handleLogout(false); // false = без подтверждения
             }
+        } finally {
+            _sessionCheckInProgress = false;
         }
     });
 }
@@ -236,7 +248,8 @@ async function handleLogout(askConfirm = true) {
         const isConfirmed = await showConfirm('Выход', 'Вы уверены, что хотите выйти?');
         if (!isConfirmed) return;
     }
-    
+
+    isLoggingOut = true;
     try {
         await supabaseClient.auth.signOut();
         currentUser = null;
@@ -266,6 +279,8 @@ async function handleLogout(askConfirm = true) {
         showToast('Вы вышли из аккаунта', 'info');
     } catch (err) {
         showToast('Ошибка выхода: ' + err.message, 'error');
+    } finally {
+        isLoggingOut = false;
     }
 }
 
