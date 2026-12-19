@@ -15,6 +15,11 @@ const LEGACY_STORAGE_KEY = 'readingDiaryData_v7';
 const MIGRATION_KEY = 'migrated_v1';
 const EMERGENCY_BACKUP_KEY = 'emergency_backup_v1';
 
+// Детерминированный id дефолтного списка «Хочу купить». Фиксированный id нужен,
+// чтобы у одного пользователя не появлялись две копии списка: локально созданный
+// и подтянутый из облака (иначе они расходятся по id и не объединяются).
+const DEFAULT_WISHLIST_ID = '11111111-1111-4111-8111-111111111111';
+
 const db = new Dexie('ReadingDiaryDB');
 
 // ВЕРСИЯ 1 (Старая, не трогаем)
@@ -215,11 +220,6 @@ async function getAllCalendar() {
 // КОЛЛЕКЦИИ И WISHLIST
 // ============================================================
 async function getCollections() { return db.collections.filter(c => !c.deleted).toArray(); }
-async function saveCollection(collection) {
-    collection.updatedAt = Date.now();
-    if (collection.id) { await db.collections.update(collection.id, collection); return collection.id; }
-    collection.id = generateUUID(); await db.collections.add(collection); return collection.id;
-}
 // Мягкое удаление коллекции (tombstone): синхронизация успеет убрать её из облака.
 async function deleteCollectionRecord(id) {
     if (!id) return;
@@ -227,11 +227,6 @@ async function deleteCollectionRecord(id) {
 }
 
 async function getWishlists() { return db.wishlists.filter(w => !w.deleted).toArray(); }
-async function saveWishlist(wishlist) {
-    wishlist.updatedAt = Date.now();
-    if (wishlist.id) { await db.wishlists.update(wishlist.id, wishlist); return wishlist.id; }
-    wishlist.id = generateUUID(); await db.wishlists.add(wishlist); return wishlist.id;
-}
 // Мягкое удаление списка желаний (tombstone) — аналогично коллекциям.
 async function deleteWishlistRecord(id) {
     if (!id) return;
@@ -243,6 +238,8 @@ async function deleteWishlistRecord(id) {
 // ============================================================
 let cachedDbBooks = null;
 let dbFetchPromise = null;
+// Сбрасывает кэш базы book_info.xlsx (например, при выходе из аккаунта).
+function resetDbBooksCache() { cachedDbBooks = null; dbFetchPromise = null; }
 async function fetchDbBooks(forceReload = false) {
     if (forceReload) { cachedDbBooks = null; dbFetchPromise = null; }
     if (cachedDbBooks) return cachedDbBooks;
@@ -266,8 +263,12 @@ async function fetchDbBooks(forceReload = false) {
 }
 
 async function dumpAllData() {
+    // Экспортируем только «живые» записи — tombstone-удалённые в резервную копию не попадают.
     const [books, calendarRecords, collections, wishlists] = await Promise.all([
-        db.books.filter(b => !b.deleted).toArray(), db.calendar.toArray(), db.collections.toArray(), db.wishlists.toArray()
+        db.books.filter(b => !b.deleted).toArray(),
+        db.calendar.filter(r => !r.deleted).toArray(),
+        db.collections.filter(c => !c.deleted).toArray(),
+        db.wishlists.filter(w => !w.deleted).toArray()
     ]);
     return { version: 2, exportedAt: new Date().toISOString(), books, calendarRecords, collections, wishlists };
 }
@@ -328,12 +329,24 @@ async function initDb() {
             await db.delete(); await db.open();
         } else { return; }
     }
-    try { await ensureDefaultWishlist(); await runLinksMigrationOnce(); fetchDbBooks().catch(() => {}); } catch (err) {}
+    // Дефолтный список здесь НЕ создаём: сначала нужна синхронизация, иначе у
+    // существующего пользователя на новом устройстве появится дубль «Хочу купить».
+    // Создание выполняется после облачной синхронизации (syncWishlists).
+    try { await runLinksMigrationOnce(); fetchDbBooks().catch(() => {}); } catch (err) {}
 }
 
+// Гарантирует наличие дефолтного списка «Хочу купить», только если у пользователя
+// вообще нет списков. Вызывается ПОСЛЕ синхронизации (и локально, и в облаке пусто).
 async function ensureDefaultWishlist() {
     const count = await db.wishlists.filter(w => !w.deleted).count();
-    if (count === 0) await db.wishlists.add({ id: generateUUID(), name: 'Хочу купить', books: [], completed: [], updatedAt: Date.now() });
+    if (count > 0) return;
+    const existing = await db.wishlists.get(DEFAULT_WISHLIST_ID);
+    if (existing) {
+        // Ранее помеченный удалённым дефолтный список — восстанавливаем.
+        await db.wishlists.update(DEFAULT_WISHLIST_ID, { deleted: false, updatedAt: Date.now() });
+        return;
+    }
+    await db.wishlists.add({ id: DEFAULT_WISHLIST_ID, name: 'Хочу купить', books: [], completed: [], updatedAt: Date.now() });
 }
 
 // Миграция привязки выполняется один раз за всё время жизни базы:

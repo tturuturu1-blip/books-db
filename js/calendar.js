@@ -173,7 +173,8 @@ async function showCalendarEntriesView() {
 }
 
 async function handleCalendarEntryAction(action, bookId) {
-    const book = await db.books.get(bookId);
+    // getBookById() отфильтровывает tombstone-записи: удалённую книгу открыть нельзя.
+    const book = await getBookById(bookId);
     if (!book) return;
 
     if (action === 'details' && typeof openDetails === 'function') {

@@ -71,6 +71,12 @@ async function handleAuth(action) {
         return;
     }
 
+    // Клиентская проверка длины пароля при регистрации (до запроса к Supabase).
+    if (!isLogin && password.length < 6) {
+        showAuthError('Пароль должен содержать минимум 6 символов', errorEl);
+        return;
+    }
+
     if (!isOnline()) {
         showAuthError('Нет подключения к интернету. Проверьте сеть.', errorEl);
         return;
@@ -237,6 +243,14 @@ async function handleLogout(askConfirm = true) {
         
         // Очищаем локальную базу данных (правка 1 - КРИТИЧНО!)
         await clearLocalDatabase();
+
+        // Удаляем профильные данные из localStorage: иначе при входе другого
+        // аккаунта (в т.ч. офлайн, до завершения синхронизации) на «Главной»
+        // и в теме/цели останутся никнейм, аватар, тема и цель прошлого пользователя.
+        ['nickname', 'avatar', 'theme', 'readingGoal',
+         'nicknameUpdatedAt', 'avatarUpdatedAt', 'themeUpdatedAt', 'goalUpdatedAt']
+            .forEach(k => localStorage.removeItem(k));
+        _lastUserId = null;
         
         // Сбрасываем состояние
         if (typeof resetAppState === 'function') resetAppState();
@@ -307,6 +321,12 @@ async function handleForgotPassword() {
     }
 }
 
+// Закрывает модалку восстановления пароля (единообразно с другими модалками).
+function closeForgotPasswordModal() {
+    const modal = document.getElementById('forgot-password-modal');
+    if (modal) modal.style.display = 'none';
+}
+
 // Создаем модалку динамически (чтобы не менять HTML)
 function createForgotPasswordModal() {
     if (document.getElementById('forgot-password-modal')) return;
@@ -350,15 +370,24 @@ function createForgotPasswordModal() {
 // «ГЛАЗИК» ДЛЯ ПАРОЛЯ
 // ============================================================
 function initPasswordToggle() {
-    const toggleBtn = document.getElementById('toggle-password');
-    const passwordInput = document.getElementById('auth-password');
-    if (!toggleBtn || !passwordInput) return;
-    // Убираем старый обработчик, если он был в HTML
-    toggleBtn.onclick = null;
-    toggleBtn.addEventListener('click', function () {
-        const reveal = passwordInput.getAttribute('type') === 'password';
-        passwordInput.setAttribute('type', reveal ? 'text' : 'password');
-        this.classList.toggle('revealed', reveal);
+    // «Глазик» и на экране входа, и на экране регистрации.
+    const pairs = [
+        ['toggle-password', 'auth-password'],
+        ['toggle-reg-password', 'auth-reg-password']
+    ];
+    pairs.forEach(([btnId, inputId]) => {
+        const toggleBtn = document.getElementById(btnId);
+        const passwordInput = document.getElementById(inputId);
+        if (!toggleBtn || !passwordInput) return;
+        // Убираем старый обработчик и защищаемся от повторной привязки
+        toggleBtn.onclick = null;
+        if (toggleBtn.dataset.bound === '1') return;
+        toggleBtn.dataset.bound = '1';
+        toggleBtn.addEventListener('click', function () {
+            const reveal = passwordInput.getAttribute('type') === 'password';
+            passwordInput.setAttribute('type', reveal ? 'text' : 'password');
+            this.classList.toggle('revealed', reveal);
+        });
     });
 }
 
@@ -388,12 +417,16 @@ function translateAuthError(msg) {
 async function clearLocalDatabase() {
     if (typeof db === 'undefined') return;
     try {
-        await db.transaction('rw', [db.books, db.calendar, db.collections, db.wishlists], async () => {
+        await db.transaction('rw', [db.books, db.calendar, db.collections, db.wishlists, db.meta], async () => {
             await db.books.clear();
             await db.calendar.clear();
             await db.collections.clear();
             await db.wishlists.clear();
+            // meta тоже чистим: флаги миграций не должны «протекать» на другой аккаунт.
+            await db.meta.clear();
         });
+        // Сбрасываем кэш book_info.xlsx, чтобы следующий аккаунт читал базу заново.
+        if (typeof resetDbBooksCache === 'function') resetDbBooksCache();
         console.log('[DB] Локальная база очищена');
     } catch (err) {
         console.error('[DB] Ошибка очистки:', err);

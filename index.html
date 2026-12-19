@@ -67,7 +67,13 @@
             </div>
             <div class="form-group" style="text-align: left;">
                 <label>Пароль</label>
-                <input type="password" id="auth-reg-password" placeholder="••••••••" autocomplete="new-password">
+                <div class="password-input-wrap">
+                    <input type="password" id="auth-reg-password" placeholder="••••••••" autocomplete="new-password">
+                    <button type="button" id="toggle-reg-password" class="password-toggle" aria-label="Показать пароль">
+                        <svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                        <svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+                    </button>
+                </div>
             </div>
 
             <div id="auth-reg-error" style="color: #d9534f; font-size: 13px; text-align: center; margin-bottom: 15px; display: none; font-weight: 600;"></div>
@@ -92,14 +98,6 @@
                 </div>
 
                 <!-- Кнопки справа -->
-                <button class="icon-btn" id="refresh-btn" onclick="manualSync()" title="Обновить данные">
-                    <svg viewBox="0 0 24 24">
-                        <path d="M23 4v6h-6"></path>
-                        <path d="M1 20v-6h6"></path>
-                        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-                    </svg>
-                </button>
-
                 <button class="icon-btn" id="top-back-btn" onclick="goBack()" title="Назад" style="display: none;">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <line x1="19" y1="12" x2="5" y2="12"></line>
@@ -592,7 +590,7 @@
     <div class="modal-overlay" id="calendar-modal">
         <div class="modal" style="max-width: 550px;">
             <button class="modal-close-x" onclick="closeCalendarModal()">✕</button>
-            <h2 id="calendar-modal-title" style="padding-right: 20px;">Записи на <span id="calendar-modal-date"></span></h2>
+            <h2 style="padding-right: 20px;">Записи на <span id="calendar-modal-date"></span></h2>
             <div id="calendar-entries-view">
                 <div id="calendar-entries-list" style="display: flex; flex-direction: column; gap: 15px; max-height: 60vh; overflow-y: auto; margin-bottom: 20px; padding-right: 5px;"></div>
                 <div class="btn-group" style="justify-content: center; margin-top: 15px;">
@@ -611,9 +609,9 @@
                     </div>
                     <input type="hidden" id="cal-selected-value" value="">
                 </div>
-                <div class="btn-group" style="justify-content: center; gap: 20px;">
-                    <button class="btn-cancel" style="flex-grow: 0; min-width: 100px;" onclick="showCalendarEntriesView()">Назад</button>
-                    <button class="btn-save" style="flex-grow: 0; min-width: 120px;" onclick="saveCalendarPlan()">Сохранить</button>
+                <div class="btn-group">
+                    <button class="btn-cancel" onclick="showCalendarEntriesView()">Назад</button>
+                    <button class="btn-save" onclick="saveCalendarPlan()">Сохранить</button>
                 </div>
             </div>
         </div>
@@ -632,9 +630,9 @@
                 <label>Всего страниц</label>
                 <input type="number" id="progress-total-pages" placeholder="Введите общее количество...">
             </div>
-            <div class="btn-group" style="justify-content: center; gap: 20px;">
-                <button class="btn-cancel" style="flex-grow: 0; min-width: 100px;" onclick="closeProgressModal()">Отмена</button>
-                <button class="btn-save" style="flex-grow: 0; min-width: 120px;" onclick="saveProgress()">Сохранить</button>
+            <div class="btn-group">
+                <button class="btn-cancel" onclick="closeProgressModal()">Отмена</button>
+                <button class="btn-save" onclick="saveProgress()">Сохранить</button>
             </div>
         </div>
     </div>
@@ -663,9 +661,9 @@
             <div class="form-group">
                 <textarea id="imp-modal-text" placeholder="Ваши впечатления..." style="min-height: 150px; resize: none;"></textarea>
             </div>
-            <div class="btn-group" style="justify-content: center; gap: 20px;">
-                <button class="btn-cancel" style="flex-grow: 0; min-width: 100px;" onclick="closeAddImpressionModal()">Отмена</button>
-                <button class="btn-save" style="flex-grow: 0; min-width: 120px;" onclick="saveCalendarImpression()">Сохранить</button>
+            <div class="btn-group">
+                <button class="btn-cancel" onclick="closeAddImpressionModal()">Отмена</button>
+                <button class="btn-save" onclick="saveCalendarImpression()">Сохранить</button>
             </div>
         </div>
     </div>
@@ -678,9 +676,9 @@
             <div class="form-group">
                 <textarea id="quote-modal-text" placeholder="Текст цитаты..." style="min-height: 100px; resize: none;"></textarea>
             </div>
-            <div class="btn-group" style="justify-content: center; gap: 20px;">
-                <button class="btn-cancel" style="flex-grow: 0; min-width: 100px;" onclick="closeAddQuoteModal()">Отмена</button>
-                <button class="btn-save" style="flex-grow: 0; min-width: 120px;" onclick="saveCalendarQuote()">Сохранить</button>
+            <div class="btn-group">
+                <button class="btn-cancel" onclick="closeAddQuoteModal()">Отмена</button>
+                <button class="btn-save" onclick="saveCalendarQuote()">Сохранить</button>
             </div>
         </div>
     </div>
@@ -774,6 +772,7 @@
         <div class="context-option danger" onclick="ctxWishlistDelete()">Удалить</div>
     </div>
 
+    <!-- Единая модалка добавления/редактирования книги (библиотека и списки желаний) -->
     <div class="modal-overlay" id="book-modal">
         <div class="modal">
             <button class="modal-close-x" onclick="closeBookModal()">✕</button>
@@ -792,73 +791,52 @@
                 <div id="author-inputs-container"></div>
             </div>
 
-            <div id="spine-customization-section">
-                <div class="form-group">
-                    <label>Цвет корешка</label>
-                    <input type="color" id="book-color" value="#fcfaf5">
-                </div>
-                <div id="patterns-section">
-                    <div class="form-group">
-                        <label>Узор (сверху и снизу)</label>
-                        <div class="patterns-grid" id="patterns-grid"></div>
-                        <input type="hidden" id="book-pattern" value="">
+            <!-- Единый блок «Настройка обложки и корешка книги» -->
+            <div class="spine-bg-section" id="book-appearance-section">
+                <label>Настройка обложки и корешка книги</label>
+
+                <div class="book-image-subblock" id="book-cover-subblock">
+                    <div class="book-image-subtitle">Обложка книги</div>
+                    <div class="spine-bg-preview" id="book-cover-preview-container" style="display: none; justify-content: center; margin-bottom: 15px;">
+                        <img id="book-cover-preview" src="" alt="Обложка" style="max-height: 120px; border-radius: 4px; box-shadow: 0 2px 5px rgba(0,0,0,0.2);">
                     </div>
+                    <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                        <input type="text" id="book-cover-url" placeholder="URL картинки..." style="flex-grow: 1; padding: 8px; border: 1px solid #aaa; border-radius: 4px;">
+                        <button type="button" class="btn-save" style="padding: 8px 15px; flex-shrink: 0;" onclick="applyBookCoverUrl()">Найти</button>
+                    </div>
+                    <div style="margin-bottom: 5px;">
+                        <input type="file" id="book-cover-file" accept="image/*" style="display: none;" onchange="handleBookCoverFile(event)">
+                        <button type="button" class="btn-cancel" style="width: 100%; padding: 8px 15px;" onclick="document.getElementById('book-cover-file').click()">Добавить с устройства</button>
+                    </div>
+                    <div id="book-cover-status" style="text-align: center; min-height: 18px; font-size: 13px; font-weight: 600; margin-top: 5px;"></div>
+                </div>
+
+                <div class="book-image-subblock" id="book-spine-subblock">
+                    <div class="book-image-subtitle">Корешок книги</div>
+                    <div class="spine-bg-preview" id="modal-spine-preview" style="display: none; justify-content: center; margin-bottom: 15px;">
+                        <img id="modal-spine-img" src="" alt="Корешок" style="max-height: 120px; border-radius: 4px; box-shadow: 0 2px 5px rgba(0,0,0,0.2);">
+                    </div>
+                    <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                        <input type="text" id="modal-spine-url" placeholder="URL картинки..." style="flex-grow: 1; padding: 8px; border: 1px solid #aaa; border-radius: 4px;">
+                        <button type="button" class="btn-save" style="padding: 8px 15px; flex-shrink: 0;" onclick="applySpineUrlInModal()">Найти</button>
+                    </div>
+                    <div style="margin-bottom: 5px;">
+                        <input type="file" id="modal-spine-file" accept="image/*" style="display: none;" onchange="handleSpineFileInModal(event)">
+                        <button type="button" class="btn-cancel" style="width: 100%; padding: 8px 15px;" onclick="document.getElementById('modal-spine-file').click()">Добавить с устройства</button>
+                    </div>
+                    <div id="cover-status" style="text-align: center; min-height: 18px; font-size: 13px; font-weight: 600; margin-top: 5px;"></div>
                 </div>
             </div>
 
-            <div class="spine-bg-section">
-                <label id="image-upload-label">Добавить корешок</label>
-                <div class="spine-bg-preview" id="modal-spine-preview" style="display: none; justify-content: center; margin-bottom: 15px;">
-                    <img id="modal-spine-img" src="" alt="Фон" style="max-height: 120px; border-radius: 4px; box-shadow: 0 2px 5px rgba(0,0,0,0.2);">
-                </div>
-                <div style="display: flex; gap: 10px; margin-bottom: 10px;">
-                    <input type="text" id="modal-spine-url" placeholder="URL картинки..." style="flex-grow: 1; padding: 8px; border: 1px solid #aaa; border-radius: 4px;">
-                    <button type="button" class="btn-save" style="padding: 8px 15px; flex-shrink: 0;" onclick="applySpineUrlInModal()">Найти</button>
-                </div>
-                <div style="margin-bottom: 5px;">
-                    <input type="file" id="modal-spine-file" accept="image/*" style="display: none;" onchange="handleSpineFileInModal(event)">
-                    <button type="button" class="btn-cancel" style="width: 100%; padding: 8px 15px;" onclick="document.getElementById('modal-spine-file').click()">Добавить с устройства</button>
-                </div>
-                <div id="cover-status" style="text-align: center; min-height: 18px; font-size: 13px; font-weight: 600; margin-top: 5px;"></div>
+            <!-- Выбор цвета корешка книги -->
+            <div class="form-group" id="book-color-field">
+                <label>Цвет корешка книги</label>
+                <input type="color" id="book-color" value="#fcfaf5">
             </div>
-            <div class="btn-group" style="justify-content: center;">
+
+            <div class="btn-group">
                 <button class="btn-cancel" onclick="closeBookModal()">Отмена</button>
-                <button class="btn-save" style="flex-grow: 0; min-width: 120px;" onclick="saveBook()">Сохранить</button>
-            </div>
-        </div>
-    </div>
-
-    <div class="modal-overlay" id="wishlist-book-modal">
-        <div class="modal">
-            <button class="modal-close-x" onclick="closeWishlistBookModal()">✕</button>
-            <h2 id="wishlist-book-modal-title">Добавить книгу</h2>
-            <div class="form-group">
-                <label>Название</label>
-                <input type="text" id="wishlist-book-title" placeholder="Введите название...">
-            </div>
-            <div class="form-group">
-                <label>Автор(ы)</label>
-                <div id="wishlist-author-inputs-container"></div>
-            </div>
-
-            <div class="spine-bg-section">
-                <label>Добавить обложку</label>
-                <div class="spine-bg-preview" id="wishlist-book-cover-preview-container" style="display: none; justify-content: center; margin-bottom: 15px;">
-                    <img id="wishlist-book-cover-preview" src="" alt="Обложка" style="max-height: 120px; border-radius: 4px; box-shadow: 0 2px 5px rgba(0,0,0,0.2);">
-                </div>
-                <div style="display: flex; gap: 10px; margin-bottom: 10px;">
-                    <input type="text" id="wishlist-book-cover-url" placeholder="URL картинки..." style="flex-grow: 1; padding: 8px; border: 1px solid #aaa; border-radius: 4px;">
-                    <button type="button" class="btn-save" style="padding: 8px 15px; flex-shrink: 0;" onclick="applyWishlistCoverUrl()">Найти</button>
-                </div>
-                <div style="margin-bottom: 5px;">
-                    <input type="file" id="wishlist-book-cover-file" accept="image/*" style="display: none;" onchange="handleWishlistCoverFile(event)">
-                    <button type="button" class="btn-cancel" style="width: 100%; padding: 8px 15px;" onclick="document.getElementById('wishlist-book-cover-file').click()">Добавить с устройства</button>
-                </div>
-                <div id="wishlist-cover-status" style="text-align: center; min-height: 18px; font-size: 13px; font-weight: 600; margin-top: 5px;"></div>
-            </div>
-            <div class="btn-group" style="justify-content: center; gap: 20px;">
-                <button class="btn-cancel" onclick="closeWishlistBookModal()" style="flex-grow: 0; min-width: 100px;">Отмена</button>
-                <button class="btn-save" onclick="saveWishlistBook()" style="flex-grow: 0; min-width: 120px;">Сохранить</button>
+                <button class="btn-save" onclick="saveBookModal()">Сохранить</button>
             </div>
         </div>
     </div>
@@ -926,19 +904,15 @@
         </div>
     </div>
 
-    <div class="modal-overlay" id="actions-modal">
-        <div class="modal modal-narrow">
-            <button class="modal-close-x" onclick="closeActionsModal()">✕</button>
-            <h2>Дополнительные действия</h2>
-            <div class="actions-list">
-                <button class="actions-item" id="theme-toggle-btn" onclick="toggleTheme()">🌙 Тёмная тема</button>
-                <button class="actions-item" onclick="exportData()">Экспорт данных</button>
-                <button class="actions-item" onclick="document.getElementById('import-file').click()">Импорт данных</button>
-                <button class="actions-item actions-item-danger" onclick="logoutFromActions()">Выйти</button>
-            </div>
-            <input type="file" id="import-file" accept=".json" onchange="importData(event)">
-        </div>
+    <!-- «Дополнительные действия» — контекстное меню (открывается по кнопке «три точки») -->
+    <div id="actions-menu">
+        <div class="context-option" id="theme-toggle-btn" onclick="closeActionsModal(); toggleTheme()">🌙 Тёмная тема</div>
+        <div class="context-option" onclick="manualSyncFromActions()">Обновить данные</div>
+        <div class="context-option" onclick="closeActionsModal(); exportData()">Экспорт данных</div>
+        <div class="context-option" onclick="closeActionsModal(); document.getElementById('import-file').click()">Импорт данных</div>
+        <div class="context-option danger" onclick="logoutFromActions()">Выйти</div>
     </div>
+    <input type="file" id="import-file" accept=".json" onchange="importData(event)">
 
     <div id="toast-container"></div>
 

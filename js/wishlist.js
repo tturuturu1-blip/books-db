@@ -232,105 +232,46 @@ async function ctxWishlistDelete() {
     } catch (err) { console.error(err); }
 }
 
+// Открывает единую модалку книги в режиме списка желаний (только обложка).
 function openWishlistBookModal(listId, bookId = null) {
     editingWishlistBookContext = { listId, bookId };
+    state.bookModalSource = 'wishlist';
     const isEdit = bookId !== null;
-    document.getElementById('wishlist-book-modal-title').textContent = isEdit ? 'Редактировать книгу' : 'Добавить книгу';
+    document.getElementById('book-modal-title').textContent = isEdit ? 'Редактировать книгу' : 'Добавить книгу';
 
-    const titleInput = document.getElementById('wishlist-book-title');
-    const authorsContainer = document.getElementById('wishlist-author-inputs-container');
+    const list = state.wishlist.find(l => l.id === listId);
+    const book = isEdit ? _findWishlistBook(list, bookId) : null;
+
+    document.getElementById('book-title').value = book ? (book.title || '') : '';
+
+    const authorsContainer = document.getElementById('author-inputs-container');
     authorsContainer.innerHTML = '';
-    let titleVal = '', authorsArr = [''], coverVal = '';
-
-    if (isEdit) {
-        const list = state.wishlist.find(l => l.id === listId);
-        const book = list ? _findWishlistBook(list, bookId) : null;
-        if (book) {
-            titleVal = book.title || '';
-            if (book.author) { const arr = String(book.author).split(',').map(a => a.trim()).filter(Boolean); if (arr.length > 0) authorsArr = arr; }
-            coverVal = book.cover || '';
-        }
+    let authorsArr = [''];
+    if (book && book.author) {
+        const arr = String(book.author).split(',').map(a => a.trim()).filter(Boolean);
+        if (arr.length > 0) authorsArr = arr;
     }
-    titleInput.value = titleVal;
-    authorsArr.forEach((a, i) => addWishlistAuthorRow(i === 0, a));
+    authorsArr.forEach((a, i) => addAuthorRow(i === 0, a));
 
-    const statusEl = document.getElementById('wishlist-cover-status');
-    statusEl.textContent = ''; statusEl.style.color = '';
-    document.getElementById('wishlist-book-cover-url').value = coverVal;
-    if (coverVal) {
-        document.getElementById('wishlist-book-cover-preview').src = coverVal;
-        document.getElementById('wishlist-book-cover-preview-container').style.display = 'flex';
-    } else {
-        document.getElementById('wishlist-book-cover-preview').src = '';
-        document.getElementById('wishlist-book-cover-preview-container').style.display = 'none';
-    }
-    document.getElementById('wishlist-book-modal').style.display = 'flex';
-    if (!isEdit) setTimeout(() => titleInput.focus(), 100);
-}
+    // Раздел «Настройка обложки книги».
+    tempCoverImage = book?.cover || '';
+    setBookCoverPreview(tempCoverImage);
+    const coverStatus = document.getElementById('book-cover-status');
+    if (coverStatus) { coverStatus.textContent = ''; coverStatus.style.color = ''; }
 
-function closeWishlistBookModal() {
-    closeAllCustomDropdowns();
-    document.getElementById('wishlist-book-modal').style.display = 'none';
-}
+    // Корешок и цвет для списка желаний не настраиваются — показываем только обложку.
+    document.getElementById('book-spine-subblock').style.display = 'none';
+    document.getElementById('book-color-field').style.display = 'none';
 
-function addWishlistAuthorRow(isFirst, value) {
-    const container = document.getElementById('wishlist-author-inputs-container');
-    const row = document.createElement('div');
-    row.className = 'author-row';
-    const removeBtn = !isFirst ? `<button type="button" class="remove-author-btn" onclick="this.closest('.author-row').remove()"><svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line></svg></button>` : '';
-    row.innerHTML = `
-        <div class="author-input-wrap">
-            <input type="text" class="wishlist-author-input" value="${escapeHtml(value || '')}" autocomplete="off" oninput="handleAuthorSearch(this)" onfocus="handleAuthorSearch(this)" placeholder="Начните вводить...">
-            <div class="custom-dropdown author-suggestions"></div>
-        </div>
-        ${removeBtn}
-        <button type="button" class="add-author-btn" onclick="addWishlistAuthorRow(false)">
-            <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-        </button>`;
-    container.appendChild(row);
-}
-
-async function applyWishlistCoverUrl() {
-    const url = document.getElementById('wishlist-book-cover-url').value.trim();
-    const statusEl = document.getElementById('wishlist-cover-status');
-    if (!url) { statusEl.textContent = ''; return; }
-    if (!isImageUrl(url)) { statusEl.textContent = '✗ Некорректная ссылка'; statusEl.style.color = '#d9534f'; return; }
-    statusEl.textContent = 'Загрузка...'; statusEl.style.color = '#888';
-    const img = new Image();
-    img.onload = () => {
-        document.getElementById('wishlist-book-cover-preview').src = url;
-        document.getElementById('wishlist-book-cover-preview-container').style.display = 'flex';
-        statusEl.textContent = '✓ Готово'; statusEl.style.color = '#28a745';
-    };
-    img.onerror = () => {
-        statusEl.textContent = '✗ Ошибка'; statusEl.style.color = '#d9534f';
-        document.getElementById('wishlist-book-cover-preview-container').style.display = 'none';
-    };
-    img.src = url;
-}
-
-async function handleWishlistCoverFile(event) {
-    const file = event.target.files[0];
-    const statusEl = document.getElementById('wishlist-cover-status');
-    if (!file) return;
-    try {
-        statusEl.textContent = 'Обработка...'; statusEl.style.color = '#888';
-        const dataUrl = await compressImage(file, 800, 0.75);
-        document.getElementById('wishlist-book-cover-url').value = dataUrl;
-        document.getElementById('wishlist-book-cover-preview').src = dataUrl;
-        document.getElementById('wishlist-book-cover-preview-container').style.display = 'flex';
-        statusEl.textContent = '✓ Готово'; statusEl.style.color = '#28a745';
-    } catch (err) {
-        statusEl.textContent = '✗ ' + (err.message || 'Ошибка'); statusEl.style.color = '#d9534f';
-    }
-    event.target.value = '';
+    document.getElementById('book-modal').style.display = 'flex';
+    if (!isEdit) setTimeout(() => document.getElementById('book-title')?.focus(), 100);
 }
 
 async function saveWishlistBook() {
-    const title = document.getElementById('wishlist-book-title').value.trim();
+    const title = document.getElementById('book-title').value.trim();
     if (!title) { showToast('Введите название', 'error'); return; }
-    const authors = Array.from(document.querySelectorAll('.wishlist-author-input')).map(i => i.value.trim()).filter(Boolean);
-    const coverUrl = document.getElementById('wishlist-book-cover-url').value.trim();
+    const authors = Array.from(document.querySelectorAll('.book-author-input')).map(i => i.value.trim()).filter(Boolean);
+    const coverUrl = tempCoverImage || '';
 
     const { listId, bookId } = editingWishlistBookContext;
     const isEdit = bookId !== null;
@@ -349,7 +290,7 @@ async function saveWishlistBook() {
         }
         list.updatedAt = Date.now();
         await db.wishlists.put(list);
-        await syncWishlistFromDb(); await renderWishlist(); closeWishlistBookModal();
+        await syncWishlistFromDb(); await renderWishlist(); closeBookModal();
         if (typeof syncAll === 'function') syncAll();
     } catch (err) { showToast('Ошибка сохранения: ' + err.message, 'error'); }
 }

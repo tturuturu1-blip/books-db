@@ -117,8 +117,24 @@ async function syncCalendar(userId) {
     const { data: remote, error } = await supabaseClient.from('calendar').select('*').eq('user_id', userId);
     if (error) throw error;
 
-    const local = await db.calendar.toArray();
-    
+    const local = await db.calendar.toArray(); // включает tombstone-записи
+
+    // 1. Tombstone: удаляем запись из облака и только после успешного удаления —
+    // физически локально. Иначе «мёртвые» записи копятся в IndexedDB и Supabase
+    // (в отличие от книг/коллекций/списков, здесь очистки раньше не было).
+    // Если сети нет, запись останется и удаление повторится при следующей синхронизации.
+    const tombstoneList = local.filter(l => l.deleted);
+    const deletedIds = new Set(tombstoneList.map(l => l.id));
+    for (let i = 0; i < tombstoneList.length; i += 25) {
+        const chunk = tombstoneList.slice(i, i + 25);
+        const results = await Promise.all(chunk.map(t =>
+            supabaseClient.from('calendar').delete().eq('id', t.id).eq('user_id', userId)
+        ));
+        for (let j = 0; j < chunk.length; j++) {
+            if (!results[j].error) await db.calendar.delete(chunk[j].id);
+        }
+    }
+
     // Проверяем наличие колонки book_id один раз за сессию (миграция могла ещё не выполняться).
     if (_calendarHasBookId === null) {
         const probe = await supabaseClient.from('calendar').select('book_id').limit(1);
@@ -131,16 +147,26 @@ async function syncCalendar(userId) {
     const idByTitle = new Map();
     localBooks.forEach(b => { if (b.title) idByTitle.set(b.title, b.id); });
 
+    // Индексы локальных записей по ключу «дата|id» и «дата|название» —
+    // поиск за O(1) вместо перебора массива на каждой записи из облака.
+    // Tombstone-записи не индексируем: не должны «оживлять» удалённую запись.
+    const localByIdKey = new Map();
+    const localByTitleKey = new Map();
+    local.filter(x => !x.deleted).forEach(x => {
+        if (x.bookId) localByIdKey.set(`${x.date}|${x.bookId}`, x);
+        localByTitleKey.set(`${x.date}|${x.bookTitle}`, x);
+    });
     const findLocal = (r) => {
         if (r.book_id) {
-            const m = local.find(x => x.date === r.date && x.bookId === r.book_id);
+            const m = localByIdKey.get(`${r.date}|${r.book_id}`);
             if (m) return m;
         }
-        return local.find(x => x.date === r.date && x.bookTitle === r.book_title);
+        return localByTitleKey.get(`${r.date}|${r.book_title}`);
     };
 
-    // 1. Скачиваем/Обновляем из облака
+    // 2. Скачиваем/Обновляем из облака (кроме только что удалённых tombstone).
     for (const r of remote) {
+        if (deletedIds.has(r.id)) continue; // не воскрешаем удалённую запись
         const bookId = r.book_id || idByTitle.get(r.book_title) || '';
         const l = findLocal(r);
         
@@ -228,12 +254,17 @@ async function syncCollections(userId) {
 
     // 1. Tombstone: удаляем коллекцию из облака, и только после этого — физически
     // локально. Если сети нет, запись останется и удаление повторится позже.
-    const deletedIds = new Set(local.filter(l => l.deleted).map(l => l.id));
-    for (const id of deletedIds) {
-        try {
-            const { error: delErr } = await supabaseClient.from('collections').delete().eq('id', id).eq('user_id', userId);
-            if (!delErr) await db.collections.delete(id);
-        } catch (_) { /* повторим при следующей синхронизации */ }
+    // Удаляем параллельными батчами, чтобы не «лестницей» последовательных запросов.
+    const tombstoneList = local.filter(l => l.deleted);
+    const deletedIds = new Set(tombstoneList.map(l => l.id));
+    for (let i = 0; i < tombstoneList.length; i += 25) {
+        const chunk = tombstoneList.slice(i, i + 25);
+        const results = await Promise.all(chunk.map(t =>
+            supabaseClient.from('collections').delete().eq('id', t.id).eq('user_id', userId)
+        ));
+        for (let j = 0; j < chunk.length; j++) {
+            if (!results[j].error) await db.collections.delete(chunk[j].id);
+        }
     }
 
     const aliveLocal = local.filter(l => !l.deleted);
@@ -274,12 +305,17 @@ async function syncWishlists(userId) {
     const local = await db.wishlists.toArray(); // включает tombstone-записи
 
     // 1. Tombstone: удаляем список из облака, и только после этого — физически локально.
-    const deletedIds = new Set(local.filter(l => l.deleted).map(l => l.id));
-    for (const id of deletedIds) {
-        try {
-            const { error: delErr } = await supabaseClient.from('wishlists').delete().eq('id', id).eq('user_id', userId);
-            if (!delErr) await db.wishlists.delete(id);
-        } catch (_) { /* повторим при следующей синхронизации */ }
+    // Параллельные батчи вместо последовательных запросов.
+    const tombstoneList = local.filter(l => l.deleted);
+    const deletedIds = new Set(tombstoneList.map(l => l.id));
+    for (let i = 0; i < tombstoneList.length; i += 25) {
+        const chunk = tombstoneList.slice(i, i + 25);
+        const results = await Promise.all(chunk.map(t =>
+            supabaseClient.from('wishlists').delete().eq('id', t.id).eq('user_id', userId)
+        ));
+        for (let j = 0; j < chunk.length; j++) {
+            if (!results[j].error) await db.wishlists.delete(chunk[j].id);
+        }
     }
 
     const aliveLocal = local.filter(l => !l.deleted);
@@ -305,6 +341,61 @@ async function syncWishlists(userId) {
     if (toUpload.length > 0) {
         const { error } = await supabaseClient.from('wishlists').upsert(toUpload, { onConflict: 'id' });
         if (error) throw error;
+    }
+
+    // Объединяем дубликаты списков с одинаковым названием (баг: копии «Хочу купить»).
+    await dedupeWishlistsByName();
+    // Дефолтный список создаём только после синхронизации и только если списков нет.
+    await ensureDefaultWishlist();
+}
+
+// Объединяет списки желаний с одинаковым названием в один: сохраняет список с
+// детерминированным id (дефолтный) либо самый ранний, переносит в него книги из
+// дубликатов, а сами дубликаты помечает удалёнными (tombstone). Облачные копии
+// удалит шаг обработки tombstone при следующей синхронизации, локально они скрыты.
+async function dedupeWishlistsByName() {
+    const lists = await db.wishlists.filter(w => !w.deleted).toArray();
+    if (lists.length < 2) return;
+
+    const groups = new Map();
+    for (const l of lists) {
+        const key = (l.name || '').trim();
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(l);
+    }
+
+    for (const group of groups.values()) {
+        if (group.length < 2) continue;
+        // Приоритет хранимого списка: дефолтный по id, иначе — самый ранний.
+        group.sort((a, b) => {
+            if (a.id === DEFAULT_WISHLIST_ID) return -1;
+            if (b.id === DEFAULT_WISHLIST_ID) return 1;
+            return (a.updatedAt || 0) - (b.updatedAt || 0);
+        });
+        const keeper = group[0];
+        const books = Array.isArray(keeper.books) ? [...keeper.books] : [];
+        const completed = Array.isArray(keeper.completed) ? [...keeper.completed] : [];
+        const bookIds = new Set(books.map(b => b && b.id));
+        const completedIds = new Set(completed.map(b => b && b.id));
+
+        for (const dup of group.slice(1)) {
+            (Array.isArray(dup.books) ? dup.books : []).forEach(b => {
+                if (b && b.id && !bookIds.has(b.id)) { books.push(b); bookIds.add(b.id); }
+            });
+            (Array.isArray(dup.completed) ? dup.completed : []).forEach(b => {
+                if (b && b.id && !completedIds.has(b.id)) { completed.push(b); completedIds.add(b.id); }
+            });
+        }
+
+        keeper.books = books;
+        keeper.completed = completed;
+        keeper.updatedAt = Date.now();
+        await db.wishlists.put(keeper);
+
+        for (const dup of group.slice(1)) {
+            await deleteWishlistFromCloud(dup.id);
+            await deleteWishlistRecord(dup.id);
+        }
     }
 }
 

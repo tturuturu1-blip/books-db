@@ -269,13 +269,21 @@ async function saveDetails() {
             else state.editContext.detailTarget.book = updated;
         } else if (target.source === 'wishlist') {
             const lists = await getWishlists();
+            // Книга списка желаний — «лёгкая» сущность: не храним библиотечные
+            // атрибуты (cabinet/slot), чтобы не засорять объект вишлиста.
+            const stored = { ...updated };
+            delete stored.cabinet;
+            delete stored.slot;
             for (const list of lists) {
                 let found = false;
-                list.books = (list.books || []).map(b => { if (b.id === book.id) { found = true; return { ...b, ...updated }; } return b; });
-                list.completed = (list.completed || []).map(b => { if (b.id === book.id) { found = true; return { ...b, ...updated }; } return b; });
+                list.books = (list.books || []).map(b => { if (b.id === book.id) { found = true; return { ...b, ...stored }; } return b; });
+                list.completed = (list.completed || []).map(b => { if (b.id === book.id) { found = true; return { ...b, ...stored }; } return b; });
                 if (found) { await db.wishlists.put({...list, updatedAt: Date.now()}); break; }
             }
             await syncWishlistFromDb();
+            // Обновляем ссылку на книгу в цели, иначе после сохранения карточка
+            // показывала бы старые данные (refreshDetailsView читает target.book).
+            state.editContext.detailTarget.book = updated;
         }
         invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
         state.isEditingDetails = false;
@@ -314,53 +322,33 @@ function applyCoverUrl() {
     document.getElementById('det-cover-file').value = '';
 }
 
-function addDetailAuthorRow(isFirst, value) {
-    const container = document.getElementById('det-author-inputs-container');
+// Общий конструктор строки списка (авторы/жанры/теги) в карточке книги.
+// Убирает дублирование: отличается лишь контейнер, класс инпута, подсказки и функция добавления.
+function _addDetailListRow(containerId, inputClass, isFirst, value, suggestCall, addFnName) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
     const row = document.createElement('div');
     row.className = 'author-row';
     const removeBtn = !isFirst ? `<button type="button" class="remove-author-btn" onclick="this.closest('.author-row').remove()"><svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line></svg></button>` : '';
     row.innerHTML = `
         <div class="author-input-wrap">
-            <input type="text" class="det-author-input" value="${escapeHtml(value || '')}" autocomplete="off" oninput="handleAuthorSearch(this)" onfocus="handleAuthorSearch(this)" placeholder="Начните вводить...">
+            <input type="text" class="${inputClass}" value="${escapeHtml(value || '')}" autocomplete="off" oninput="${suggestCall}" onfocus="${suggestCall}" placeholder="Начните вводить...">
             <div class="custom-dropdown author-suggestions"></div>
         </div>
         ${removeBtn}
-        <button type="button" class="add-author-btn" onclick="addDetailAuthorRow(false)">
+        <button type="button" class="add-author-btn" onclick="${addFnName}(false)">
             <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
         </button>`;
     container.appendChild(row);
+}
+function addDetailAuthorRow(isFirst, value) {
+    _addDetailListRow('det-author-inputs-container', 'det-author-input', isFirst, value, 'handleAuthorSearch(this)', 'addDetailAuthorRow');
 }
 function addDetailGenreRow(isFirst, value) {
-    const container = document.getElementById('det-genres-inputs-container');
-    const row = document.createElement('div');
-    row.className = 'author-row';
-    const removeBtn = !isFirst ? `<button type="button" class="remove-author-btn" onclick="this.closest('.author-row').remove()"><svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line></svg></button>` : '';
-    row.innerHTML = `
-        <div class="author-input-wrap">
-            <input type="text" class="det-genre-input" value="${escapeHtml(value || '')}" autocomplete="off" oninput="handleSuggestSearch(this, getAllGenres)" onfocus="handleSuggestSearch(this, getAllGenres)" placeholder="Начните вводить...">
-            <div class="custom-dropdown author-suggestions"></div>
-        </div>
-        ${removeBtn}
-        <button type="button" class="add-author-btn" onclick="addDetailGenreRow(false)">
-            <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-        </button>`;
-    container.appendChild(row);
+    _addDetailListRow('det-genres-inputs-container', 'det-genre-input', isFirst, value, 'handleSuggestSearch(this, getAllGenres)', 'addDetailGenreRow');
 }
 function addDetailTagRow(isFirst, value) {
-    const container = document.getElementById('det-tags-inputs-container');
-    const row = document.createElement('div');
-    row.className = 'author-row';
-    const removeBtn = !isFirst ? `<button type="button" class="remove-author-btn" onclick="this.closest('.author-row').remove()"><svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line></svg></button>` : '';
-    row.innerHTML = `
-        <div class="author-input-wrap">
-            <input type="text" class="det-tag-input" value="${escapeHtml(value || '')}" autocomplete="off" oninput="handleSuggestSearch(this, getAllTags)" onfocus="handleSuggestSearch(this, getAllTags)" placeholder="Начните вводить...">
-            <div class="custom-dropdown author-suggestions"></div>
-        </div>
-        ${removeBtn}
-        <button type="button" class="add-author-btn" onclick="addDetailTagRow(false)">
-            <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-        </button>`;
-    container.appendChild(row);
+    _addDetailListRow('det-tags-inputs-container', 'det-tag-input', isFirst, value, 'handleSuggestSearch(this, getAllTags)', 'addDetailTagRow');
 }
 
 function toggleFormatOption(el, value) {

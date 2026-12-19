@@ -4,8 +4,9 @@
 // Использует делегирование событий для работы клонов.
 // ============================================================
 
-let draggedItem = null; 
+let draggedItem = null;
 let tempSpineImage = '';
+let tempCoverImage = '';
 
 async function renderLibrary() {
     initLibraryFab();
@@ -25,6 +26,9 @@ async function renderLibrary() {
 function renderShelvesView() {
     const container = document.getElementById('cabinets-container');
     container.innerHTML = '';
+    // Сбрасываем прежний обработчик прокрутки: при уменьшении числа шкафов
+    // он мог бы ссылаться на уже удалённые узлы и вызывать рывки прокрутки.
+    container.onscroll = null;
 
     CABINETS.forEach(cab => {
         const totalSlots = state.library[cab].length;
@@ -351,10 +355,12 @@ async function performShelfDelete() {
     try {
         // Мягкое удаление (tombstone), как и при одиночном удалении: если офлайн,
         // синхронизация удалит книги из облака позже, и они не «воскреснут».
-        for (const id of ids) await deleteBookRecord(id);
-        // Удаляем и из облака сразу, если есть сеть
+        // Помечаем записи параллельно, из облака удаляем батчами по 25.
+        await Promise.all(ids.map(id => deleteBookRecord(id)));
         if (typeof deleteBookFromCloud === 'function') {
-            for (const id of ids) await deleteBookFromCloud(id);
+            for (let i = 0; i < ids.length; i += 25) {
+                await Promise.all(ids.slice(i, i + 25).map(id => deleteBookFromCloud(id)));
+            }
         }
         await syncLibraryFromDb();
         invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
@@ -399,24 +405,12 @@ function createBookElement(cabinet, slot, heightClass, bookData) {
             const contentDiv = document.createElement('div');
             contentDiv.className = 'spine-content';
 
-            if (book.pattern) {
-                const topP = document.createElement('div');
-                topP.className = 'spine-pattern';
-                topP.textContent = book.pattern;
-                contentDiv.appendChild(topP);
-            }
             const textDiv = document.createElement('div');
             textDiv.className = 'spine-text';
             textDiv.textContent = book.title || '';
             textDiv.style.color = getContrastTextColor(book.color || '#fcfaf5');
             contentDiv.appendChild(textDiv);
 
-            if (book.pattern) {
-                const botP = document.createElement('div');
-                botP.className = 'spine-pattern';
-                botP.textContent = book.pattern;
-                contentDiv.appendChild(botP);
-            }
             bookDiv.appendChild(contentDiv);
         }
         bookDiv.title = `${book.title || ''} — ${book.author || ''}`;
@@ -626,6 +620,7 @@ function openBookModal(cabinet, slot, isNew, isGrid) {
     state.editContext.index = slot;
     state.editContext.isNew = isNew;
     state.editContext.isGrid = isGrid;
+    state.bookModalSource = 'library';
 
     const book = isNew ? null : state.library[cabinet][slot];
     state.editContext.bookId = book?.id || null;
@@ -633,16 +628,19 @@ function openBookModal(cabinet, slot, isNew, isGrid) {
     document.getElementById('book-modal-title').textContent = isNew ? 'Добавить книгу' : 'Редактировать книгу';
     document.getElementById('book-title').value = book ? book.title : '';
 
-    if (isGrid) {
-        document.getElementById('spine-customization-section').style.display = 'none';
-        document.getElementById('image-upload-label').textContent = 'Добавить обложку';
-        tempSpineImage = book?.cover || '';
-    } else {
-        document.getElementById('spine-customization-section').style.display = 'block';
-        document.getElementById('image-upload-label').textContent = 'Добавить корешок';
-        document.getElementById('book-color').value = book?.color || '#fcfaf5';
-        tempSpineImage = book?.spineImage || '';
-    }
+    // Единый блок «Настройка обложки и корешка книги» + цвет корешка доступны
+    // всегда: и в режиме полок, и в плитке, и при добавлении из панели навигации.
+    document.getElementById('book-spine-subblock').style.display = '';
+    document.getElementById('book-color-field').style.display = '';
+
+    tempCoverImage = book?.cover || '';
+    setBookCoverPreview(tempCoverImage);
+    const coverStatus = document.getElementById('book-cover-status');
+    if (coverStatus) { coverStatus.textContent = ''; coverStatus.style.color = ''; }
+
+    document.getElementById('book-color').value = book?.color || '#fcfaf5';
+    tempSpineImage = book?.spineImage || '';
+    updateModalSpineUI();
 
     const authorsContainer = document.getElementById('author-inputs-container');
     authorsContainer.innerHTML = '';
@@ -653,16 +651,6 @@ function openBookModal(cabinet, slot, isNew, isGrid) {
     }
     authorsArr.forEach((a, i) => addAuthorRow(i === 0, a));
 
-    document.getElementById('book-pattern').value = '';
-    document.querySelectorAll('#patterns-grid .pattern-option').forEach(el => el.classList.remove('selected'));
-    if (book && book.pattern && !isGrid) {
-        document.getElementById('book-pattern').value = book.pattern;
-        document.querySelectorAll('#patterns-grid .pattern-option').forEach(el => {
-            if (el.textContent === book.pattern) el.classList.add('selected');
-        });
-    }
-
-    updateModalSpineUI();
     document.getElementById('book-modal').style.display = 'flex';
     if (isNew) setTimeout(() => document.getElementById('book-title')?.focus(), 100);
 }
@@ -671,6 +659,60 @@ function closeBookModal() {
     closeAllCustomDropdowns();
     document.getElementById('book-modal').style.display = 'none';
     document.querySelectorAll('.author-suggestions').forEach(el => el.classList.remove('show'));
+}
+
+// Маршрутизация сохранения из единой модалки по источнику (библиотека / список желаний).
+function saveBookModal() {
+    if (state.bookModalSource === 'wishlist') return saveWishlistBook();
+    return saveBook();
+}
+
+// Показывает превью обложки в единой модалке книги.
+function setBookCoverPreview(url) {
+    const img = document.getElementById('book-cover-preview');
+    const container = document.getElementById('book-cover-preview-container');
+    const urlInput = document.getElementById('book-cover-url');
+    if (!img || !container) return;
+    if (url) {
+        img.src = url;
+        container.style.display = 'flex';
+        if (urlInput) urlInput.value = url;
+    } else {
+        img.src = '';
+        container.style.display = 'none';
+        if (urlInput) urlInput.value = '';
+    }
+}
+
+async function handleBookCoverFile(event) {
+    const file = event.target.files[0];
+    const statusEl = document.getElementById('book-cover-status');
+    if (!file) return;
+    try {
+        statusEl.textContent = 'Обработка…'; statusEl.style.color = '#888';
+        tempCoverImage = await compressImage(file, 800, 0.75);
+        statusEl.textContent = '✓ Готово'; statusEl.style.color = '#28a745';
+        setBookCoverPreview(tempCoverImage);
+    } catch (err) {
+        statusEl.textContent = '✗ ' + (err.message || 'Ошибка'); statusEl.style.color = '#d9534f';
+    }
+    event.target.value = '';
+}
+
+function applyBookCoverUrl() {
+    const url = document.getElementById('book-cover-url').value.trim();
+    const statusEl = document.getElementById('book-cover-status');
+    if (!url) { statusEl.textContent = ''; return; }
+    if (!isImageUrl(url)) { statusEl.textContent = '✗ Некорректная ссылка'; statusEl.style.color = '#d9534f'; return; }
+    statusEl.textContent = 'Загрузка…'; statusEl.style.color = '#888';
+    const img = new Image();
+    img.onload = () => {
+        tempCoverImage = url;
+        statusEl.textContent = '✓ Готово'; statusEl.style.color = '#28a745';
+        setBookCoverPreview(url);
+    };
+    img.onerror = () => { statusEl.textContent = '✗ Ошибка загрузки'; statusEl.style.color = '#d9534f'; };
+    img.src = url;
 }
 
 function updateModalSpineUI() {
@@ -736,10 +778,12 @@ async function saveBook() {
         cabinet: category,
         slot: index,
         title, author,
-        color: isGrid ? (existing?.color || '#fcfaf5') : document.getElementById('book-color').value,
-        pattern: isGrid ? '' : document.getElementById('book-pattern').value,
-        spineImage: isGrid ? '' : (tempSpineImage || ''),
-        cover: isGrid ? (tempSpineImage || '') : (existing?.cover || ''),
+        // Обложка и корешок задаются в едином блоке и общие для обоих режимов.
+        cover: tempCoverImage || '',
+        color: document.getElementById('book-color').value,
+        // Узор больше не используется.
+        pattern: '',
+        spineImage: tempSpineImage || '',
         rating: existing?.rating || 0,
         genres: existing?.genres || [],
         tags: existing?.tags || [],
@@ -864,31 +908,6 @@ const _handleTitleSearchDebounced = debounce(async (input) => {
 }, 220);
 function handleTitleSearch(input) { _handleTitleSearchDebounced(input); }
 
-const PATTERNS = ['✦','✧','★','☆','☽','☾','☼','☄','⚝','⚹','⛢','♃','♄','♅','♆','♇','⚡','⚗','⚖','⚔','⚱','⚜','♠','♣','♥','♦','♫','☕','✈','⚓','☁','☂','☎','✉','✂','✎','☯','☮','☘','✿','❀','❁','❃','❋','✤','✥','✱','✲','✳','✴'];
-
-function initPatternsGrid() {
-    const grid = document.getElementById('patterns-grid');
-    if (!grid) return;
-    grid.innerHTML = '';
-    PATTERNS.forEach(p => {
-        const div = document.createElement('div');
-        div.className = 'pattern-option';
-        div.textContent = p;
-        div.onclick = () => {
-            const currentValue = document.getElementById('book-pattern').value;
-            if (currentValue === p) {
-                document.getElementById('book-pattern').value = '';
-                div.classList.remove('selected');
-            } else {
-                document.getElementById('book-pattern').value = p;
-                grid.querySelectorAll('.pattern-option').forEach(el => el.classList.remove('selected'));
-                div.classList.add('selected');
-            }
-        };
-        grid.appendChild(div);
-    });
-}
-
 async function renderReadingNow() {
     const container = document.getElementById('reading-now-container');
     container.innerHTML = '';
@@ -940,7 +959,7 @@ const RECOMMENDATION_DB = [
 // страницы «Рекомендации» и панели «Рекомендации» на главной странице.
 function getUnreadRecommendations(limit = 5) {
     const readTitles = new Set();
-    ['read', 'planned', 'dropped', 'reading'].forEach(cab => {
+    ['read', 'planned', 'dropped', 'reading', 'paused'].forEach(cab => {
         (state.library[cab] || []).forEach(b => { if (b && b.title) readTitles.add(b.title.toLowerCase()); });
     });
     const recSource = (typeof RECOMMENDATION_DB !== 'undefined') ? RECOMMENDATION_DB : [];

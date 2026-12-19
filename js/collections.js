@@ -18,7 +18,8 @@ async function renderCollections() {
         else {
             booksHtml = booksArr.map(entry => {
                 const found = findBookByIdLocal(entry) || findBookByTitleLocal(entry);
-                const title = found ? found.book.title : entry;
+                // Если книга не найдена — не показываем «сырой» id записи.
+                const title = found ? found.book.title : 'Книга недоступна';
                 const cover = found?.book?.cover;
                 if (cover) return `<div class="collection-book-item"><img src="${escapeHtml(cover)}" class="collection-book-cover" alt="" loading="lazy"><div class="collection-book-title">${escapeHtml(title)}</div></div>`;
                 return `<span style="display:inline-block; background:#ddd; padding:2px 8px; border-radius:10px; font-size:12px; margin:2px;">${escapeHtml(title)}</span>`;

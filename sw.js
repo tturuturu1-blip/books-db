@@ -5,7 +5,7 @@
 // и другие cross-origin запросы всегда идут в сеть.
 // ============================================================
 
-const CACHE_NAME = 'knibum-shell-v6';
+const CACHE_NAME = 'knibum-shell-v11';
 
 // Ресурсы оболочки приложения (должны открываться без сети).
 const SHELL_ASSETS = [

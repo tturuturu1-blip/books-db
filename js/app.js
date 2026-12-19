@@ -65,6 +65,10 @@ async function syncCollectionsFromDb() { state.collections = await getCollection
 async function syncWishlistFromDb() { state.wishlist = await getWishlists(); }
 
 async function syncAllFromDb() {
+    // Выравниваем слоты до построения представления: если после скачивания из
+    // облака у двух книг одного шкафа совпал slot, одна из них «затёрла» бы
+    // другую в state.library. repairSlots() переносит лишние книги в свободные слоты.
+    try { for (const cab of CABINETS) await repairSlots(cab); } catch (e) { console.error('Ошибка выравнивания слотов:', e); }
     await Promise.all([syncLibraryFromDb(), syncCalendarFromDb(), syncCollectionsFromDb(), syncWishlistFromDb()]);
     invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
 }
@@ -139,9 +143,8 @@ async function initAppAfterAuth() {
     
     // Синхронизация с облаком выполняется вызывающей стороной (onAuthSuccess)
     // и ожидается до показа интерфейса — здесь её не запускаем.
-    if (typeof fetchDbBooks === 'function') fetchDbBooks().catch(() => {});
+    // Предзагрузку book_info.xlsx уже запускает initDb() — повторно не вызываем.
 
-    if (typeof initPatternsGrid === 'function') initPatternsGrid();
     if (typeof initStarRating === 'function') initStarRating();
     loadTheme();
     
@@ -157,8 +160,9 @@ async function initAppAfterAuth() {
     // иначе при повторном входе (после выхода) они дублируются.
     if (!_globalListenersBound) {
         _globalListenersBound = true;
+        // Один обработчик click: закрытие меню/дропдаунов и клик по фону модалки
+        // (handleGlobalClick вызывает handleModalBackdrop внутри себя).
         document.addEventListener('click', handleGlobalClick);
-        document.addEventListener('click', handleModalBackdrop);
         document.addEventListener('keydown', handleGlobalKeydown);
         window.addEventListener('scroll', handleGlobalScroll, true);
 
@@ -179,9 +183,19 @@ function resetAppState() {
     state.isEditingDetails = false;
     state.detailsOrigin = 'home';
     state.editContext.detailTarget = null;
+    state.searchQuery = '';
     // Сбрасываем кэши авторов/жанров/тегов, чтобы при смене аккаунта
     // не показывались данные предыдущего пользователя.
     invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
+    // Сбрасываем поиск и открытые меню/дропдауны — иначе при смене аккаунта
+    // на экране останется прежний ввод и раскрытые списки.
+    const searchInput = document.getElementById('search-input');
+    if (searchInput) searchInput.value = '';
+    const searchDropdown = document.getElementById('search-results-dropdown');
+    if (searchDropdown) { searchDropdown.classList.remove('show'); searchDropdown.innerHTML = ''; }
+    document.getElementById('context-menu')?.classList.remove('show');
+    document.getElementById('wishlist-context-menu')?.classList.remove('show');
+    if (typeof closeAllCustomDropdowns === 'function') closeAllCustomDropdowns();
     document.querySelectorAll('.page-content').forEach(el => el.classList.remove('active'));
     document.getElementById('page-home').classList.add('active');
 }
@@ -293,6 +307,11 @@ function handleGlobalClick(e) {
     if (menu && !menu.contains(e.target)) menu.classList.remove('show');
     const wMenu = document.getElementById('wishlist-context-menu');
     if (wMenu && !wMenu.contains(e.target)) wMenu.classList.remove('show');
+    // Меню действий: закрываем по клику вне его и вне кнопки «три точки».
+    const aMenu = document.getElementById('actions-menu');
+    if (aMenu && aMenu.classList.contains('show') && !aMenu.contains(e.target) && !e.target.closest('#actions-btn')) {
+        aMenu.classList.remove('show');
+    }
     document.querySelectorAll('.author-suggestions').forEach(dd => {
         if (!dd.parentElement.contains(e.target)) dd.classList.remove('show');
     });
@@ -308,6 +327,9 @@ function handleGlobalClick(e) {
     if (fab && !fab.contains(e.target) && typeof closeLibraryFabMenu === 'function') {
         closeLibraryFabMenu();
     }
+
+    // Клик по фону (оверлею) модального окна — закрываем его.
+    handleModalBackdrop(e);
 }
 function handleGlobalScroll(e) {
     if (e.target.closest && e.target.closest('.custom-select-options')) return;
@@ -317,7 +339,6 @@ function handleGlobalScroll(e) {
 // Закрытие модальных окон кликом по фону (оверлею) и по клавише Esc.
 const _MODAL_CLOSERS = {
     'goal-modal': () => closeGoalModal(),
-    'actions-modal': () => closeActionsModal(),
     'custom-confirm-modal': () => resolveConfirm(false),
     'calendar-modal': () => closeCalendarModal(),
     'progress-modal': () => closeProgressModal(),
@@ -329,13 +350,18 @@ const _MODAL_CLOSERS = {
     'term-modal': () => closeTermModal(),
     'edit-list-name-modal': () => closeEditListNameModal(),
     'book-modal': () => closeBookModal(),
-    'wishlist-book-modal': () => closeWishlistBookModal(),
-    'move-to-list-modal': () => { document.getElementById('move-to-list-modal').style.display = 'none'; },
+    'move-to-list-modal': () => closeMoveToListModal(),
     'move-cabinet-modal': () => closeMoveCabinetModal(),
     'shelf-move-modal': () => closeShelfMoveModal(),
     'collection-modal': () => closeCollectionModal(),
-    'forgot-password-modal': () => { document.getElementById('forgot-password-modal').style.display = 'none'; }
+    'forgot-password-modal': () => closeForgotPasswordModal()
 };
+
+// Закрывает окно «Переместить в список» (единообразно с другими модалками).
+function closeMoveToListModal() {
+    const modal = document.getElementById('move-to-list-modal');
+    if (modal) modal.style.display = 'none';
+}
 
 function _closeModalById(id) {
     const closer = _MODAL_CLOSERS[id];
@@ -351,11 +377,75 @@ function handleModalBackdrop(e) {
     }
 }
 
-function handleGlobalKeydown(e) {
-    if (e.key !== 'Escape') return;
-    const open = Array.from(document.querySelectorAll('.modal-overlay'))
+// Возвращает открытые (видимые) модальные окна.
+function _getOpenModals() {
+    return Array.from(document.querySelectorAll('.modal-overlay'))
         .filter(el => el.style.display && el.style.display !== 'none');
-    if (open.length) _closeModalById(open[open.length - 1].id);
+}
+
+// Возвращает фокусируемые элементы внутри контейнера (видимые).
+function _getFocusable(container) {
+    const selector = 'a[href], button:not([disabled]), textarea:not([disabled]), ' +
+        'input:not([type="hidden"]):not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.from(container.querySelectorAll(selector)).filter(el => el.offsetParent !== null);
+}
+
+// Ловушка фокуса: Tab/Shift+Tab не выходят за пределы верхнего открытого окна.
+function _trapModalFocus(e) {
+    const open = _getOpenModals();
+    if (!open.length) return;
+    const modal = open[open.length - 1].querySelector('.modal');
+    if (!modal) return;
+    const list = _getFocusable(modal);
+    if (!list.length) return;
+    const first = list[0];
+    const last = list[list.length - 1];
+    const active = document.activeElement;
+    if (!modal.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+    } else if (e.shiftKey && active === first) {
+        e.preventDefault();
+        last.focus();
+    } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+    }
+}
+
+// Ставит фокус на первый доступный элемент при открытии модалки.
+function _focusFirstInModal(overlay) {
+    const modal = overlay.querySelector('.modal');
+    if (!modal) return;
+    const list = _getFocusable(modal);
+    if (list.length) setTimeout(() => list[0].focus(), 30);
+}
+
+// Наблюдаем за открытием модалок (style → flex) и переводим в них фокус.
+let _modalFocusObserverBound = false;
+function initModalFocusTrap() {
+    if (_modalFocusObserverBound) return;
+    _modalFocusObserverBound = true;
+    const observer = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+            if (m.type !== 'attributes' || m.attributeName !== 'style') continue;
+            const el = m.target;
+            if (!el.classList || !el.classList.contains('modal-overlay')) continue;
+            if (el.style.display === 'flex') _focusFirstInModal(el);
+        }
+    });
+    observer.observe(document.body, { attributes: true, attributeFilter: ['style'], subtree: true });
+}
+
+function handleGlobalKeydown(e) {
+    if (e.key === 'Escape') {
+        const aMenu = document.getElementById('actions-menu');
+        if (aMenu) aMenu.classList.remove('show');
+        const open = _getOpenModals();
+        if (open.length) _closeModalById(open[open.length - 1].id);
+        return;
+    }
+    if (e.key === 'Tab') _trapModalFocus(e);
 }
 
 const PAGE_INDEX_MAP = { 'home': 0, 'library': 1, 'reading-now': 2, 'calendar': 3, 'stats': 4, 'collections': 5, 'wishlist': 6, 'recommendations': 7 };
@@ -425,25 +515,42 @@ async function switchLibraryView(mode) {
     await renderLibrary();
 }
 
+// Флаг ручной синхронизации — не зависит от наличия кнопки в DOM.
+let _isManualSyncing = false;
+
 async function manualSync() {
+    if (_isManualSyncing) return;
+    // Не запускаем, если нет сети или уже идёт синхронизация: иначе syncAll()
+    // молча выйдет, а пользователь увидит ложное «Данные обновлены».
+    if (typeof isOnline === 'function' && !isOnline()) {
+        if (typeof showToast === 'function') showToast('Нет подключения к интернету', 'error');
+        return;
+    }
+    if (typeof isSyncing !== 'undefined' && isSyncing) {
+        if (typeof showToast === 'function') showToast('Синхронизация уже выполняется', 'info');
+        return;
+    }
+    _isManualSyncing = true;
+    // Кнопка «обновить» может отсутствовать (перенесена в модалку действий) —
+    // не завязываемся на неё, только подсвечиваем состояние, если она есть.
     const btn = document.getElementById('refresh-btn');
-    if (!btn || btn.disabled) return;
-    btn.disabled = true; btn.style.opacity = '0.5';
+    if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; }
     if (typeof showToast === 'function') showToast('Синхронизация...', 'info');
 
     try {
         if (typeof syncAll === 'function') await syncAll();
         await syncAllFromDb();
         await renderLibrary();
-        if (state.currentPage === 'stats' && typeof renderStats === 'function') await renderStats();
-        if (state.currentPage === 'calendar' && typeof renderCalendar === 'function') await renderCalendar();
-        if (state.currentPage === 'wishlist' && typeof renderWishlist === 'function') await renderWishlist();
+        // Перерисовываем активную страницу целиком (главная, календарь, статистика,
+        // коллекции, списки, рекомендации, «Читаю сейчас») — единообразно.
+        if (typeof refreshActivePage === 'function') await refreshActivePage();
         if (typeof showToast === 'function') showToast('Данные обновлены', 'success');
     } catch (err) {
         console.error('Ошибка синхронизации:', err);
         if (typeof showToast === 'function') showToast('Ошибка: ' + err.message, 'error');
     } finally {
-        btn.disabled = false; btn.style.opacity = '1';
+        _isManualSyncing = false;
+        if (btn) { btn.disabled = false; btn.style.opacity = '1'; }
     }
 }
 
@@ -458,19 +565,37 @@ function toggleTheme() {
     localStorage.setItem('theme', isDark ? 'dark' : 'light');
     localStorage.setItem('themeUpdatedAt', Date.now());
     updateThemeBtn(isDark);
-    if (typeof syncSettings === 'function' && currentUser) syncSettings(currentUser.id);
+    if (typeof syncSettings === 'function' && typeof currentUser !== 'undefined' && currentUser) syncSettings(currentUser.id);
 }
 function updateThemeBtn(isDark) {
     const btn = document.getElementById('theme-toggle-btn');
     if (btn) btn.textContent = isDark ? '☀️ Светлая тема' : '🌙 Тёмная тема';
 }
 
-// Модалка «Дополнительные действия» (тема, экспорт/импорт, выход).
+// «Дополнительные действия» — контекстное меню у кнопки «три точки».
 function openActionsModal() {
-    document.getElementById('actions-modal').style.display = 'flex';
+    const menu = document.getElementById('actions-menu');
+    const btn = document.getElementById('actions-btn');
+    if (!menu) return;
+    // Позиционируем под кнопкой, прижимая к правому краю экрана.
+    const rect = btn ? btn.getBoundingClientRect() : { right: window.innerWidth - 20, bottom: 60 };
+    let x = rect.right - 180;
+    if (x < 10) x = 10;
+    const y = rect.bottom + 6;
+    menu.style.top = y + 'px';
+    menu.style.left = x + 'px';
+    menu.classList.add('show');
 }
 function closeActionsModal() {
-    document.getElementById('actions-modal').style.display = 'none';
+    const menu = document.getElementById('actions-menu');
+    if (menu) menu.classList.remove('show');
+}
+
+// «Обновить данные» из модалки действий: закрываем модалку и запускаем синхронизацию
+// (сам manualSync больше не привязан к кнопке в верхней панели).
+function manualSyncFromActions() {
+    closeActionsModal();
+    if (typeof manualSync === 'function') manualSync();
 }
 
 // Кнопка «Добавить» в панели навигации. В итерации 10 станет меню выбора
@@ -509,7 +634,7 @@ function saveGoal() {
     localStorage.setItem('goalUpdatedAt', Date.now());
     closeGoalModal();
     if (typeof renderStats === 'function') renderStats();
-    if (typeof syncSettings === 'function' && currentUser) syncSettings(currentUser.id);
+    if (typeof syncSettings === 'function' && typeof currentUser !== 'undefined' && currentUser) syncSettings(currentUser.id);
     if (typeof showToast === 'function') showToast('Цель обновлена', 'success');
 }
 
@@ -633,6 +758,8 @@ window.addEventListener('load', async () => {
     if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('sw.js').catch(() => {});
     }
+    // Ловушка фокуса для модальных окон (Tab/Shift+Tab внутри окна).
+    if (typeof initModalFocusTrap === 'function') initModalFocusTrap();
     setTimeout(async () => {
         if (typeof checkSession === 'function') await checkSession();
     }, 100);
