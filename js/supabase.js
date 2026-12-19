@@ -17,6 +17,11 @@ let _lastUserId = null;
 // Флаг: идёт переход в приложение после входа (защита от повторного запуска).
 let _authTransitionInProgress = false;
 
+// Флаг: приложение уже инициализировано для текущего пользователя. Нужен вместо
+// сравнения currentUser.id, потому что TOKEN_REFRESHED может выставить currentUser
+// раньше checkSession() — тогда инициализация не должна «теряться».
+let _appInitialized = false;
+
 // Флаг выхода: пока он поднят, app.js не должен синхронизироваться/рендерить,
 // иначе обработчики visibilitychange гоняются с очисткой локальной базы.
 let isLoggingOut = false;
@@ -36,7 +41,14 @@ function initAuth() {
         console.log(`[Auth Event] ${event}`);
         
         if (event === 'SIGNED_OUT') {
+            const hadUser = !!currentUser;
             currentUser = null;
+            _appInitialized = false;
+            // Если выход инициирован не нами (сессия отозвана/истекла), приводим
+            // интерфейс и локальные данные в исходное состояние.
+            if (hadUser && !isLoggingOut && !_authTransitionInProgress) {
+                setTimeout(() => { resetAfterExternalSignOut(); }, 0);
+            }
         } else if (event === 'TOKEN_REFRESHED') {
             currentUser = session?.user || null;
         } else if (event === 'SIGNED_IN') {
@@ -183,8 +195,11 @@ function showLoginView() {
 // ============================================================
 async function onAuthSuccess(session) {
     if (!session || !session.user) return;
-    // Не запускаем повторную инициализацию для того же пользователя
-    if (currentUser && currentUser.id === session.user.id) return;
+    const sessionUserId = session.user.id;
+    // Повторную инициализацию для уже инициализированного пользователя не запускаем.
+    // Проверяем именно флаг инициализации, а не currentUser: TOKEN_REFRESHED может
+    // выставить currentUser раньше, и приложение осталось бы на экране входа.
+    if (_appInitialized && currentUser && currentUser.id === sessionUserId) return;
     // Защита от параллельного запуска (прямой вызов из handleAuth + событие onAuthStateChange)
     if (_authTransitionInProgress) return;
     _authTransitionInProgress = true;
@@ -236,6 +251,7 @@ async function onAuthSuccess(session) {
         document.getElementById('main-app').style.display = 'flex';
         if (typeof hideLoadingScreen === 'function') hideLoadingScreen();
         if (typeof showToast === 'function') showToast('С возвращением!', 'success');
+        _appInitialized = true;
         _authTransitionInProgress = false;
     }
 }
@@ -253,6 +269,7 @@ async function handleLogout(askConfirm = true) {
     try {
         await supabaseClient.auth.signOut();
         currentUser = null;
+        _appInitialized = false;
         
         // Очищаем локальную базу данных (правка 1 - КРИТИЧНО!)
         await clearLocalDatabase();
@@ -260,7 +277,7 @@ async function handleLogout(askConfirm = true) {
         // Удаляем профильные данные из localStorage: иначе при входе другого
         // аккаунта (в т.ч. офлайн, до завершения синхронизации) на «Главной»
         // и в теме/цели останутся никнейм, аватар, тема и цель прошлого пользователя.
-        ['nickname', 'avatar', 'theme', 'readingGoal',
+        ['nickname', 'avatar', 'theme', 'readingGoal', 'searchHistory',
          'nicknameUpdatedAt', 'avatarUpdatedAt', 'themeUpdatedAt', 'goalUpdatedAt']
             .forEach(k => localStorage.removeItem(k));
         _lastUserId = null;
@@ -279,6 +296,33 @@ async function handleLogout(askConfirm = true) {
         showToast('Вы вышли из аккаунта', 'info');
     } catch (err) {
         showToast('Ошибка выхода: ' + err.message, 'error');
+    } finally {
+        isLoggingOut = false;
+    }
+}
+
+// Внешнее завершение сессии (отзыв/истечение): очищаем локальные данные и
+// возвращаем пользователя на экран входа, чтобы не работать с «мёртвой» сессией.
+async function resetAfterExternalSignOut() {
+    if (isLoggingOut) return;
+    isLoggingOut = true;
+    try {
+        await clearLocalDatabase();
+        ['nickname', 'avatar', 'theme', 'readingGoal', 'searchHistory',
+         'nicknameUpdatedAt', 'avatarUpdatedAt', 'themeUpdatedAt', 'goalUpdatedAt']
+            .forEach(k => localStorage.removeItem(k));
+        _lastUserId = null;
+        _appInitialized = false;
+        if (typeof resetAppState === 'function') resetAppState();
+        if (typeof hideLoadingScreen === 'function') hideLoadingScreen();
+        const mainApp = document.getElementById('main-app');
+        if (mainApp) mainApp.style.display = 'none';
+        const authScreen = document.getElementById('auth-screen');
+        if (authScreen) authScreen.style.display = 'flex';
+        if (typeof showLoginView === 'function') showLoginView();
+        if (typeof showToast === 'function') showToast('Сессия завершена. Войдите заново.', 'info');
+    } catch (err) {
+        console.error('[Auth] Ошибка сброса после внешнего выхода:', err);
     } finally {
         isLoggingOut = false;
     }
@@ -365,6 +409,7 @@ function createForgotPasswordModal() {
         </div>
     `;
     document.body.appendChild(modal);
+    if (typeof initModalA11y === 'function') initModalA11y();
 
     // Добавляем ссылку "Забыли пароль?" на экран входа
     const passwordGroup = document.getElementById('auth-password').closest('.form-group');

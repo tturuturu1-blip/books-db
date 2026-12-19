@@ -290,9 +290,13 @@ async function openProgressModal(bookId) {
     if (!book) return;
     state.progressContext = { bookId, dateStr: selectedCalendarDateStr };
     document.getElementById('progress-book-title').textContent = `«${book.title}» (${formatDateRu(selectedCalendarDateStr)})`;
-    const dailyProg = book.dailyProgress && book.dailyProgress[selectedCalendarDateStr] ? book.dailyProgress[selectedCalendarDateStr] : { current: '', total: book.volume || '' };
-    document.getElementById('progress-current-page').value = dailyProg.current || '';
-    document.getElementById('progress-total-pages').value = dailyProg.total || '';
+    const stored = book.dailyProgress && book.dailyProgress[selectedCalendarDateStr]
+        ? book.dailyProgress[selectedCalendarDateStr] : null;
+    // «Всего страниц» приоритетно берём из карточки книги (book.volume),
+    // иначе — из сохранённой записи прогресса (раньше поле могло оставаться пустым).
+    const total = (book.volume && book.volume > 0) ? book.volume : (stored && stored.total ? stored.total : '');
+    document.getElementById('progress-current-page').value = (stored && stored.current) || '';
+    document.getElementById('progress-total-pages').value = total;
     document.getElementById('progress-modal').style.display = 'flex';
 }
 

@@ -8,6 +8,10 @@ let isSyncing = false;
 // Кэш результата проверки наличия колонки book_id в таблице calendar (один раз за сессию).
 let _calendarHasBookId = null;
 
+// Кэш проверки наличия колонок nickname/avatar в user_settings (один раз за сессию).
+// Если колонок нет, не шлём заведомо неудачный upsert при каждой синхронизации.
+let _settingsHasProfileColumns = null;
+
 function toDbBook(b, userId) {
     return {
         id: b.id, user_id: userId, cabinet: b.cabinet || 'reading', slot: b.slot || 0,
@@ -209,7 +213,12 @@ async function syncCalendar(userId) {
                 updatedAt: rTime || Date.now(), deleted: false
             });
         } else if (rTime > l.updatedAt) {
-            await db.calendar.update(l.id, { bookId: bookId || l.bookId, updatedAt: rTime });
+            const updates = { updatedAt: rTime };
+            if (bookId) updates.bookId = bookId;
+            // Переименование книги на другом устройстве должно доехать и до названия
+            // в записи календаря (раньше обновлялся только bookId).
+            if (r.book_title && r.book_title !== l.bookTitle) updates.bookTitle = r.book_title;
+            await db.calendar.update(l.id, updates);
         }
     }
 
@@ -325,8 +334,12 @@ async function syncCollections(userId) {
             if (l) { await db.collections.delete(r.id); removedByRemote.add(r.id); }
             continue;
         }
+        // Локальный tombstone не перезаписываем живой облачной записью (как в книгах):
+        // иначе удаление офлайн может «воскреснуть», если выгрузка tombstone не удалась.
+        const existing = localById.get(r.id);
+        if (existing && existing.deleted) continue;
         const l = localMap.get(r.id);
-        if (!l || rTime > l.updatedAt) await db.collections.put({ id: r.id, name: r.name, books: toIds(r.books), updatedAt: rTime });
+        if (!l || rTime > l.updatedAt) await db.collections.put({ id: r.id, name: r.name, books: toIds(r.books), updatedAt: rTime, deleted: false });
     }
 
     for (const l of aliveLocal) {
@@ -386,8 +399,11 @@ async function syncWishlists(userId) {
             if (l) { await db.wishlists.delete(r.id); removedByRemote.add(r.id); }
             continue;
         }
+        // Локальный tombstone не перезаписываем живой облачной записью.
+        const existing = localById.get(r.id);
+        if (existing && existing.deleted) continue;
         const l = localMap.get(r.id);
-        if (!l || rTime > l.updatedAt) await db.wishlists.put({ id: r.id, name: r.name, books: r.books || [], completed: r.completed || [], updatedAt: rTime });
+        if (!l || rTime > l.updatedAt) await db.wishlists.put({ id: r.id, name: r.name, books: r.books || [], completed: r.completed || [], updatedAt: rTime, deleted: false });
     }
 
     for (const l of aliveLocal) {
@@ -409,8 +425,9 @@ async function syncWishlists(userId) {
 
     // Объединяем дубликаты списков с одинаковым названием (баг: копии «Хочу купить»).
     await dedupeWishlistsByName();
-    // Дефолтный список создаём только после синхронизации и только если списков нет.
-    await ensureDefaultWishlist();
+    // Дефолтный список создаём только после синхронизации и только если списков
+    // ещё не было (в т.ч. в облаке). Удалённый пользователем список не воскрешаем.
+    await ensureDefaultWishlist(Array.isArray(remote) && remote.length > 0);
 }
 
 // Объединяет списки желаний с одинаковым названием в один: сохраняет список с
@@ -516,15 +533,22 @@ async function syncSettings(userId) {
 
     // Не пишем в облако, если значения не изменились — иначе upsert
     // выполняется при каждой синхронизации без необходимости.
-    if (remote && remote.goal_books === goal && remote.theme === theme
-        && (remote.nickname ?? '') === nickname && (remote.avatar ?? '') === avatar) return;
+    // Если колонок профиля в облаке нет, сравнение по ним пропускаем.
+    const profileMatch = _settingsHasProfileColumns === false
+        || ((remote?.nickname ?? '') === nickname && (remote?.avatar ?? '') === avatar);
+    if (remote && remote.goal_books === goal && remote.theme === theme && profileMatch) return;
 
     const basePayload = { user_id: userId, goal_books: goal, theme: theme };
+    const includeProfile = _settingsHasProfileColumns !== false;
     const { error: upErr } = await supabaseClient.from('user_settings')
-        .upsert({ ...basePayload, nickname: nickname, avatar: avatar }, { onConflict: 'user_id' });
-    // Если колонок nickname/avatar ещё нет в облаке — сохраняем базовые настройки.
-    if (upErr) {
-        await supabaseClient.from('user_settings').upsert(basePayload, { onConflict: 'user_id' });
+        .upsert(includeProfile ? { ...basePayload, nickname: nickname, avatar: avatar } : basePayload, { onConflict: 'user_id' });
+    // Если колонок nickname/avatar ещё нет в облаке — запоминаем это и сохраняем
+    // только базовые настройки, чтобы не слать неудачный запрос каждый раз.
+    if (upErr && includeProfile) {
+        const { error: baseErr } = await supabaseClient.from('user_settings').upsert(basePayload, { onConflict: 'user_id' });
+        if (!baseErr) _settingsHasProfileColumns = false;
+    } else if (!upErr && includeProfile) {
+        _settingsHasProfileColumns = true;
     }
 }
 

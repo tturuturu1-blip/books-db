@@ -258,7 +258,6 @@ function openWishlistBookModal(listId, bookId = null) {
     editingWishlistBookContext = { listId, bookId };
     state.bookModalSource = 'wishlist';
     // В списках желаний выбор шкафа не нужен.
-    state.editContext.pickCabinet = false;
     const cabinetField = document.getElementById('book-cabinet-field');
     if (cabinetField) cabinetField.style.display = 'none';
     const isEdit = bookId !== null;

@@ -9,7 +9,7 @@ const state = {
     calendar: {},
     collections: [],
     wishlist: [],
-    editContext: { category: null, index: null, bookId: null, isNew: false, isGrid: false, detailTarget: null, moveSource: null, editListTarget: null },
+    editContext: { category: null, index: null, bookId: null, isNew: false, detailTarget: null, moveSource: null, editListTarget: null },
     progressContext: null,
     impressionContext: null,
     quoteContext: null,
@@ -138,6 +138,13 @@ function resolveCalendarEntry(entry) {
 
 async function initAppAfterAuth() {
     try { await initDb(); } catch (e) { console.error('Ошибка инициализации БД:', e); }
+    // Привязываем локальную базу к аккаунту: при неявной смене пользователя
+    // данные прошлого аккаунта очищаются и не попадут в облако нового.
+    try {
+        if (typeof ensureLocalDbForUser === 'function' && typeof currentUser !== 'undefined' && currentUser) {
+            await ensureLocalDbForUser(currentUser.id);
+        }
+    } catch (e) { console.error('Ошибка привязки БД к аккаунту:', e); }
     try { await syncAllFromDb(); } catch (e) { console.error('Ошибка загрузки данных:', e); }
     
     // Синхронизация с облаком выполняется вызывающей стороной (onAuthSuccess)
@@ -191,7 +198,7 @@ function resetAppState() {
     state.detailsOrigin = 'home';
     // Полностью сбрасываем контексты редактирования и модалок: иначе при смене
     // аккаунта на экране может остаться «протекшее» состояние прошлого пользователя.
-    state.editContext = { category: null, index: null, bookId: null, isNew: false, isGrid: false, detailTarget: null, moveSource: null, editListTarget: null };
+    state.editContext = { category: null, index: null, bookId: null, isNew: false, detailTarget: null, moveSource: null, editListTarget: null };
     state.progressContext = null;
     state.impressionContext = null;
     state.quoteContext = null;
@@ -199,12 +206,9 @@ function resetAppState() {
     // Сбрасываем кэши авторов/жанров/тегов, чтобы при смене аккаунта
     // не показывались данные предыдущего пользователя.
     invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
-    // Сбрасываем поиск и открытые меню/дропдауны — иначе при смене аккаунта
+    // Закрываем поиск и открытые меню/дропдауны — иначе при смене аккаунта
     // на экране останется прежний ввод и раскрытые списки.
-    const searchInput = document.getElementById('search-input');
-    if (searchInput) searchInput.value = '';
-    const searchDropdown = document.getElementById('search-results-dropdown');
-    if (searchDropdown) { searchDropdown.classList.remove('show'); searchDropdown.innerHTML = ''; }
+    if (typeof closeSearchField === 'function') closeSearchField();
     document.getElementById('context-menu')?.classList.remove('show');
     document.getElementById('wishlist-context-menu')?.classList.remove('show');
     document.getElementById('add-menu')?.classList.remove('show');
@@ -260,7 +264,7 @@ async function renderHome() {
         const recs = (typeof getUnreadRecommendations === 'function') ? getUnreadRecommendations(4) : [];
         recContainer.innerHTML = recs.length ? recs.map(rec => `
             <div class="home-rec-row">
-                <span class="home-rec-spine" style="background:${escapeHtml(rec.color)};"></span>
+                <span class="home-rec-spine" style="background:${sanitizeColor(rec.color, '#eee')};"></span>
                 <div style="min-width:0;">
                     <div class="home-list-name">${escapeHtml(rec.title)}</div>
                     <div class="home-rec-author">${escapeHtml(rec.author)}</div>
@@ -314,6 +318,11 @@ async function refreshActivePage() {
 
 function handleGlobalClick(e) {
     if (!e.target.closest('.custom-select-wrapper')) closeAllCustomDropdowns();
+    // Клик вне поиска сворачивает поле и скрывает панель истории/результатов.
+    const searchContainer = document.getElementById('search-container');
+    if (searchContainer && !searchContainer.contains(e.target) && typeof closeSearchField === 'function') {
+        closeSearchField();
+    }
     const menu = document.getElementById('context-menu');
     if (menu && !menu.contains(e.target)) menu.classList.remove('show');
     const wMenu = document.getElementById('wishlist-context-menu');
@@ -331,12 +340,6 @@ function handleGlobalClick(e) {
     document.querySelectorAll('.author-suggestions').forEach(dd => {
         if (!dd.parentElement.contains(e.target)) dd.classList.remove('show');
     });
-    
-    // Закрываем поиск при клике вне его
-    const searchDropdown = document.getElementById('search-results-dropdown');
-    if (searchDropdown && !e.target.closest('.search-container')) {
-        searchDropdown.classList.remove('show');
-    }
 
     // Закрываем меню тулбара библиотеки при клике вне его.
     const toolbarActions = document.getElementById('library-toolbar-actions');
@@ -454,8 +457,47 @@ function initModalFocusTrap() {
     observer.observe(document.body, { attributes: true, attributeFilter: ['style'], subtree: true });
 }
 
+// A11y: role/aria для модальных окон (единообразно для всех, включая динамические).
+function initModalA11y() {
+    document.querySelectorAll('.modal-overlay').forEach(overlay => {
+        const modal = overlay.querySelector('.modal');
+        if (!modal) return;
+        if (!modal.hasAttribute('role')) modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        if (!modal.hasAttribute('aria-labelledby')) {
+            const title = modal.querySelector('h2');
+            if (title) {
+                if (!title.id) title.id = overlay.id + '-title';
+                modal.setAttribute('aria-labelledby', title.id);
+            }
+        }
+    });
+}
+
+// A11y: контекстные меню доступны с клавиатуры (Enter/Пробел активируют пункт).
+function initMenuA11y() {
+    ['context-menu', 'wishlist-context-menu', 'actions-menu', 'add-menu'].forEach(id => {
+        const menu = document.getElementById(id);
+        if (!menu) return;
+        menu.setAttribute('role', 'menu');
+        menu.querySelectorAll('.context-option').forEach(opt => {
+            opt.setAttribute('role', 'menuitem');
+            opt.setAttribute('tabindex', '0');
+            if (opt.dataset.keyboardBound === '1') return;
+            opt.dataset.keyboardBound = '1';
+            opt.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    opt.click();
+                }
+            });
+        });
+    });
+}
+
 function handleGlobalKeydown(e) {
     if (e.key === 'Escape') {
+        if (typeof closeSearchField === 'function') closeSearchField();
         const aMenu = document.getElementById('actions-menu');
         if (aMenu) aMenu.classList.remove('show');
         const addMenu = document.getElementById('add-menu');
@@ -475,6 +517,11 @@ const PAGE_INDEX_MAP = { 'home': 0, 'library': 1, 'reading-now': 2, 'calendar': 
 
 async function navigateTo(pageId) {
     state.currentPage = pageId;
+
+    // При смене страницы возвращаем прокрутку контента наверх: иначе после
+    // прокрученной библиотеки «Статистика»/«Календарь» открывались бы с середины.
+    const appContainer = document.getElementById('app-container');
+    if (appContainer) appContainer.scrollTop = 0;
 
     // Плавающая кнопка редактирования видна только на странице библиотеки (в режиме полок)
     if (typeof updateLibraryFabVisibility === 'function') updateLibraryFabVisibility();
@@ -554,10 +601,6 @@ async function manualSync() {
         return;
     }
     _isManualSyncing = true;
-    // Кнопка «обновить» может отсутствовать (перенесена в модалку действий) —
-    // не завязываемся на неё, только подсвечиваем состояние, если она есть.
-    const btn = document.getElementById('refresh-btn');
-    if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; }
     if (typeof showToast === 'function') showToast('Синхронизация...', 'info');
 
     try {
@@ -573,7 +616,6 @@ async function manualSync() {
         if (typeof showToast === 'function') showToast('Ошибка: ' + err.message, 'error');
     } finally {
         _isManualSyncing = false;
-        if (btn) { btn.disabled = false; btn.style.opacity = '1'; }
     }
 }
 
@@ -664,8 +706,7 @@ function openAddBookModalWithCabinet() {
     const def = 'reading';
     let freeSlot = state.library[def].findIndex(b => b === null);
     if (freeSlot === -1) freeSlot = state.library[def].length;
-    openBookModal(def, freeSlot, true, true);
-    state.editContext.pickCabinet = true;
+    openBookModal(def, freeSlot, true);
     const field = document.getElementById('book-cabinet-field');
     if (field) field.style.display = '';
     const txt = document.getElementById('book-cabinet-selected-text');
@@ -913,78 +954,219 @@ function saveGoal() {
 }
 
 // ============================================================
-// ПОИСК ПО БИБЛИОТЕКЕ (АВТОДОПОЛНЕНИЕ)
+// ПОИСК: РАЗВОРАЧИВАЮЩЕЕСЯ ПОЛЕ + ПАНЕЛЬ ИСТОРИИ/РЕЗУЛЬТАТОВ (итерация 11)
 // ============================================================
-const _handleGlobalSearchDebounced = debounce((query) => {
+const SEARCH_HISTORY_KEY = 'searchHistory';
+const SEARCH_HISTORY_LIMIT = 20;
+let _searchOpen = false;
+
+function _searchDateStr(date = new Date()) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+// Оставляет в истории только сегодняшние и вчерашние запросы (более старые удаляются).
+function _pruneSearchHistory() {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || '[]'); } catch (_) { list = []; }
+    if (!Array.isArray(list)) list = [];
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const allowed = new Set([_searchDateStr(), _searchDateStr(yesterday)]);
+    const pruned = list
+        .filter(item => item && typeof item.q === 'string' && item.q.trim() && allowed.has(item.date))
+        .slice(0, SEARCH_HISTORY_LIMIT);
+    try { localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(pruned)); } catch (_) {}
+    return pruned;
+}
+
+function _recordSearchHistory(query) {
+    const q = String(query || '').trim();
+    if (q.length < 2) return;
+    const list = _pruneSearchHistory().filter(item => item.q.toLowerCase() !== q.toLowerCase());
+    list.unshift({ q, date: _searchDateStr() });
+    try { localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(list.slice(0, SEARCH_HISTORY_LIMIT))); } catch (_) {}
+}
+
+// Позиционирует панель под полем с привязкой к правому краю и без выхода за экран.
+function _positionSearchDropdown() {
+    const container = document.getElementById('search-container');
+    const dropdown = document.getElementById('search-results-dropdown');
+    if (!container || !dropdown) return;
+    const rect = container.getBoundingClientRect();
+    const width = Math.min(360, window.innerWidth - 24);
+    let left = rect.right - width;
+    left = Math.max(12, Math.min(left, window.innerWidth - width - 12));
+    dropdown.style.width = width + 'px';
+    dropdown.style.left = left + 'px';
+    dropdown.style.top = (rect.bottom + 8) + 'px';
+}
+
+function _showSearchDropdown() {
     const dropdown = document.getElementById('search-results-dropdown');
     if (!dropdown) return;
-    
-    query = query.toLowerCase().trim();
-    if (query.length < 2) {
-        dropdown.classList.remove('show');
-        dropdown.innerHTML = '';
-        return;
-    }
+    _positionSearchDropdown();
+    dropdown.classList.add('show');
+}
 
+function openSearchField() {
+    const container = document.getElementById('search-container');
+    const input = document.getElementById('search-input');
+    const btn = document.getElementById('search-open-btn');
+    if (!container || !input) return;
+    _searchOpen = true;
+    container.classList.add('open');
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    input.value = '';
+    _renderSearchHistory();
+    // После начала анимации раскрытия сразу ставим фокус в поле.
+    setTimeout(() => { if (_searchOpen) input.focus(); }, 30);
+}
+
+function closeSearchField() {
+    const container = document.getElementById('search-container');
+    const input = document.getElementById('search-input');
+    const dropdown = document.getElementById('search-results-dropdown');
+    const btn = document.getElementById('search-open-btn');
+    _searchOpen = false;
+    if (container) container.classList.remove('open');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+    if (dropdown) { dropdown.classList.remove('show'); dropdown.innerHTML = ''; }
+    if (input) input.value = '';
+}
+
+function toggleSearchField(event) {
+    if (event) event.stopPropagation();
+    if (_searchOpen) closeSearchField();
+    else openSearchField();
+}
+
+// Собирает совпадения по названию, автору, персонажам, тегам и жанрам.
+function _collectSearchResults(query) {
+    const q = String(query || '').toLowerCase().trim();
+    if (q.length < 2) return [];
     const results = [];
+    const seen = new Set();
+    const addResult = (book, reason) => {
+        if (!book || !book.id || seen.has(book.id)) return;
+        seen.add(book.id);
+        results.push({ book, reason });
+    };
     for (const cab of CABINETS) {
-        const books = state.library[cab] || [];
-        books.forEach((book, index) => {
+        (state.library[cab] || []).forEach(book => {
             if (!book) return;
-            const titleMatch = book.title && book.title.toLowerCase().includes(query);
-            const authorMatch = book.author && book.author.toLowerCase().includes(query);
-            if (titleMatch || authorMatch) {
-                results.push({ book, cabinet: cab, index });
-            }
+            if (book.title && book.title.toLowerCase().includes(q)) { addResult(book, ''); return; }
+            if (book.author && book.author.toLowerCase().includes(q)) { addResult(book, 'Автор: ' + book.author); return; }
+            const chars = Array.isArray(book.characters) ? book.characters : [];
+            const ch = chars.find(c => c && c.name && String(c.name).toLowerCase().includes(q));
+            if (ch) { addResult(book, 'Персонаж: ' + ch.name); return; }
+            const tags = Array.isArray(book.tags) ? book.tags : [];
+            const tag = tags.find(t => String(t).toLowerCase().includes(q));
+            if (tag) { addResult(book, 'Тег: ' + tag); return; }
+            const genres = Array.isArray(book.genres) ? book.genres : [];
+            const genre = genres.find(g => String(g).toLowerCase().includes(q));
+            if (genre) { addResult(book, 'Жанр: ' + genre); return; }
         });
     }
+    return results;
+}
 
+function _renderSearchResults(query) {
+    const container = document.getElementById('search-results-dropdown');
+    if (!container) return;
+    const results = _collectSearchResults(query);
     if (results.length === 0) {
-        dropdown.innerHTML = '<div style="padding: 15px; text-align: center; color: #888;">Ничего не найдено</div>';
-        dropdown.classList.add('show');
+        container.innerHTML = '<div class="search-empty">Ничего не найдено</div>';
+        _showSearchDropdown();
         return;
     }
-
-    dropdown.innerHTML = results.slice(0, 10).map(r => {
-        let coverHtml = '';
-        if (r.book.cover) {
-            coverHtml = `<img src="${escapeHtml(r.book.cover)}" class="search-result-cover" alt="">`;
-        } else {
-            const textColor = getContrastTextColor(r.book.color);
-            const bgColor = sanitizeColor(r.book.color);
-            const shortTitle = escapeHtml((r.book.title || 'Без названия').substring(0, 10)) + '...';
-            coverHtml = `<div class="search-result-cover" style="background-color:${bgColor}; color:${textColor};">${shortTitle}</div>`;
-        }
+    container.innerHTML = results.slice(0, 30).map(r => {
+        const coverHtml = bookCoverHtml(r.book, 'search-result-cover', { plainText: true, emptyAlt: true, defaultBg: '#eee' });
         return `
-            <div class="search-result-item" data-book-id="${escapeHtml(r.book.id || '')}">
+            <div class="search-result-item" data-book-id="${escapeHtml(r.book.id || '')}" tabindex="0">
                 ${coverHtml}
                 <div class="search-result-info">
-                    <div class="search-result-title">${escapeHtml(r.book.title)}</div>
-                    <div class="search-result-author">${escapeHtml(r.book.author || 'Неизвестен')}</div>
+                    <div class="search-result-title">${escapeHtml(r.book.title || 'Без названия')}</div>
+                    <div class="search-result-author">${escapeHtml(r.reason || r.book.author || 'Неизвестен')}</div>
                 </div>
-            </div>
-        `;
+            </div>`;
     }).join('');
-
-    // Делегирование: id книги не попадает в inline-обработчик (защита от инъекции),
-    // и открытие идёт по id, а не по «замороженному» индексу слота.
-    dropdown.onclick = (e) => {
+    container.onclick = (e) => {
         const item = e.target.closest('.search-result-item');
-        if (item) goToBookFromSearchById(item.dataset.bookId);
+        if (!item) return;
+        const input = document.getElementById('search-input');
+        _recordSearchHistory(input ? input.value : '');
+        closeSearchField();
+        goToBookFromSearchById(item.dataset.bookId);
     };
+    container.onkeydown = (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const item = e.target.closest('.search-result-item');
+        if (!item) return;
+        e.preventDefault();
+        item.click();
+    };
+    _showSearchDropdown();
+}
 
-    dropdown.classList.add('show');
-}, 300);
+function _renderSearchHistory() {
+    const container = document.getElementById('search-results-dropdown');
+    if (!container) return;
+    const history = _pruneSearchHistory();
+    if (history.length === 0) {
+        container.innerHTML = '<div class="search-empty">История поиска пуста</div>';
+        _showSearchDropdown();
+        return;
+    }
+    container.innerHTML = '<div class="search-history-title">Недавние запросы</div>' + history.map(item =>
+        `<div class="search-history-item" data-query="${escapeHtml(item.q)}" tabindex="0">${escapeHtml(item.q)}</div>`
+    ).join('');
+    container.onclick = (e) => {
+        const item = e.target.closest('.search-history-item');
+        if (!item) return;
+        const input = document.getElementById('search-input');
+        if (input) { input.value = item.dataset.query; input.focus(); }
+        _renderSearchResults(item.dataset.query);
+    };
+    container.onkeydown = (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const item = e.target.closest('.search-history-item');
+        if (!item) return;
+        e.preventDefault();
+        item.click();
+    };
+    _showSearchDropdown();
+}
 
-function handleGlobalSearch(query) {
-    _handleGlobalSearchDebounced(query);
+function _renderSearchHint() {
+    const container = document.getElementById('search-results-dropdown');
+    if (!container) return;
+    container.innerHTML = '<div class="search-empty">Введите минимум 2 символа</div>';
+    _showSearchDropdown();
+}
+
+const _handleSearchInputDebounced = debounce((value) => {
+    if (!_searchOpen) return;
+    const q = String(value || '').trim();
+    if (!q) { _renderSearchHistory(); return; }
+    if (q.length < 2) { _renderSearchHint(); return; }
+    _renderSearchResults(q);
+}, 200);
+
+function handleSearchInput(value) {
+    _handleSearchInputDebounced(value);
+}
+
+function handleSearchKeydown(event) {
+    if (event.key === 'Escape') { closeSearchField(); return; }
+    if (event.key !== 'Enter') return;
+    const value = event.target.value.trim();
+    if (value.length < 2) return;
+    _recordSearchHistory(value);
+    _renderSearchResults(value);
 }
 
 async function goToBookFromSearchById(bookId) {
-    const input = document.getElementById('search-input');
-    if (input) input.value = '';
-    const dropdown = document.getElementById('search-results-dropdown');
-    if (dropdown) { dropdown.classList.remove('show'); dropdown.innerHTML = ''; }
+    closeSearchField();
     if (!bookId || typeof openDetails !== 'function') return;
     // Ищем актуальную позицию по id: индекс слота мог измениться после синхронизации.
     const found = findBookByIdLocal(bookId);
@@ -992,6 +1174,9 @@ async function goToBookFromSearchById(bookId) {
     const book = await getBookById(bookId);
     if (book) await openDetails(book.cabinet, book.slot);
 }
+
+// Панель привязана к экрану — пересчитываем позицию при изменении размера окна.
+window.addEventListener('resize', () => { if (_searchOpen) _positionSearchDropdown(); });
 
 async function exportData() {
     try {
@@ -1051,6 +1236,9 @@ window.addEventListener('load', async () => {
     }
     // Ловушка фокуса для модальных окон (Tab/Shift+Tab внутри окна).
     if (typeof initModalFocusTrap === 'function') initModalFocusTrap();
+    // A11y: роли модалок и доступность контекстных меню.
+    if (typeof initModalA11y === 'function') initModalA11y();
+    if (typeof initMenuA11y === 'function') initMenuA11y();
     setTimeout(async () => {
         if (typeof checkSession === 'function') await checkSession();
     }, 100);

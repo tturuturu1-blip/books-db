@@ -33,6 +33,10 @@ function renderShelvesView() {
     // Сбрасываем прежний обработчик прокрутки: при уменьшении числа шкафов
     // он мог бы ссылаться на уже удалённые узлы и вызывать рывки прокрутки.
     container.onscroll = null;
+    // Возвращаем исходные стили прокрутки: если шкафов стало ≤ 2, ветка с клонами
+    // не выполнится, и раньше здесь мог остаться scroll-snap-type: none.
+    container.style.scrollSnapType = 'x mandatory';
+    container.style.scrollBehavior = '';
 
     CABINETS.forEach(cab => {
         const totalSlots = state.library[cab].length;
@@ -155,7 +159,7 @@ function renderShelvesView() {
         }
         
         if (isEmpty) {
-            openBookModal(cab, slot, true, false);
+            openBookModal(cab, slot, true);
         } else {
             // Клик по книге — сразу переходим на страницу с информацией о книге
             if (typeof openDetails === 'function') openDetails(cab, slot);
@@ -560,7 +564,7 @@ async function ctxDetails() {
 async function ctxEdit() {
     document.getElementById('context-menu').classList.remove('show');
     const { category, index } = state.editContext;
-    openBookModal(category, index, false, state.libraryViewMode === 'grid');
+    openBookModal(category, index, false);
 }
 
 async function ctxDelete() {
@@ -626,18 +630,16 @@ async function executeMoveToCabinet(targetCab) {
 
 function openAddBookFromGrid(cabinet) {
     const emptySlot = state.library[cabinet].findIndex(b => b === null);
-    if (emptySlot !== -1) openBookModal(cabinet, emptySlot, true, true);
+    if (emptySlot !== -1) openBookModal(cabinet, emptySlot, true);
     else showToast('В этом разделе нет свободного места', 'error');
 }
 
-function openBookModal(cabinet, slot, isNew, isGrid) {
+function openBookModal(cabinet, slot, isNew) {
     state.editContext.category = cabinet;
     state.editContext.index = slot;
     state.editContext.isNew = isNew;
-    state.editContext.isGrid = isGrid;
     state.bookModalSource = 'library';
     // Поле выбора шкафа показываем только при добавлении через меню «Добавить».
-    state.editContext.pickCabinet = false;
     const cabinetField = document.getElementById('book-cabinet-field');
     if (cabinetField) cabinetField.style.display = 'none';
 
@@ -789,7 +791,7 @@ async function saveBook() {
     if (!title) { showToast('Введите название книги', 'error'); return; }
     if (!author) { showToast('Введите хотя бы одного автора', 'error'); return; }
 
-    const { category, index, isNew, isGrid, bookId } = state.editContext;
+    const { category, index, isNew, bookId } = state.editContext;
     const existing = isNew ? null : state.library[category][index];
 
     const record = {

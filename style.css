@@ -113,6 +113,8 @@ body.dark-theme {
     --bg-color: #1a1a1a;
     --paper-bg: #2a2a2a;
     --ink-color: #e0e0e0;
+    /* Светлый акцент: активный пункт навигации и слайдер читаемы на тёмном фоне. */
+    --accent: #cdb79e;
     --nav-add-bg: #b9a48f;
     --nav-add-fg: #2a2a2a;
 }
@@ -294,16 +296,31 @@ input, textarea, .readonly-value, .detail-list-item-desc {
     transition: background-color 0.3s;
 }
 
-/* Поиск */
-.search-container {
+/* Поиск: кнопка разворачивается в поле, снизу — панель истории/результатов */
+.top-bar-spacer {
     flex-grow: 1;
-    margin: 0;
-    display: flex;
-    position: relative;
 }
+
+.search-container {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+}
+/* Поле «выезжает» вбок на месте кнопки */
+.search-field-wrap {
+    width: 0;
+    overflow: hidden;
+    transition: width 0.25s ease;
+}
+.search-container.open .search-field-wrap {
+    width: min(280px, 50vw);
+}
+/* Когда поле раскрыто, кнопка-лупа скрыта */
+.search-container.open #search-open-btn { display: none; }
 #search-input {
     width: 100%;
-    padding: 10px 15px;
+    padding: 9px 14px;
     border: 1px solid var(--ink-color);
     border-radius: 20px;
     background: var(--bg-color);
@@ -311,7 +328,7 @@ input, textarea, .readonly-value, .detail-list-item-desc {
     font-family: inherit;
     font-size: 14px;
     outline: none;
-    transition: all 0.2s;
+    box-sizing: border-box;
 }
 #search-input:focus {
     background: var(--paper-bg);
@@ -321,23 +338,46 @@ body.dark-theme #search-input:focus {
     box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.2);
 }
 
+/* Панель под полем: история запросов или результаты поиска */
 .search-results-dropdown {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
-    margin-top: 5px;
+    position: fixed;
+    display: none;
+    flex-direction: column;
+    width: min(360px, calc(100vw - 24px));
+    max-height: 350px;
+    overflow-y: auto;
     background: var(--paper-bg);
     border: 1px solid var(--ink-color);
     border-radius: 8px;
-    max-height: 350px;
-    overflow-y: auto;
-    z-index: 1000;
-    display: none;
     box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    z-index: 1200;
 }
-.search-results-dropdown.show {
-    display: block;
+.search-results-dropdown.show { display: flex; }
+.search-history-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-color);
+    opacity: 0.6;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 10px 12px 6px;
+}
+.search-history-item {
+    padding: 10px 12px;
+    cursor: pointer;
+    font-size: 14px;
+    border-radius: 4px;
+    color: var(--ink-color);
+    word-break: break-word;
+}
+.search-history-item:hover { background: rgba(0,0,0,0.05); }
+body.dark-theme .search-history-item:hover { background: rgba(255,255,255,0.08); }
+.search-empty {
+    padding: 15px;
+    text-align: center;
+    color: var(--ink-color);
+    opacity: 0.6;
+    font-size: 14px;
 }
 .search-result-item {
     padding: 10px 15px;
@@ -984,7 +1024,6 @@ body.dark-theme .nav-progress-cover-fallback { border-color: rgba(255, 255, 255,
     .modal { padding: 20px 15px; }
     .charts-grid { grid-template-columns: 1fr; }
     .chart-canvas-wrapper { height: 220px; }
-    .search-container { margin: 0; }
 }
 
 /* ============================================================

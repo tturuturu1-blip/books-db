@@ -13,7 +13,11 @@ function _destroyChart(id) {
 const CHART_COLORS = ['#8b6f47', '#a67c52', '#c19a6b', '#5a7d6e', '#7a8f7d', '#9b7e93', '#b599a8', '#7a7a8c', '#a2a2c2', '#8c7e6d', '#b0a89a', '#6d7a8c', '#8a6d6d', '#a89a8a', '#7d8a7a'];
 
 async function _computeStatCounts() {
-    const books = await getAllBooks();
+    // Переиспользуем уже загруженное представление вместо повторного чтения БД.
+    const books = [];
+    for (const cab of CABINETS) {
+        (state.library[cab] || []).forEach(b => { if (b) books.push(b); });
+    }
     let readCount = 0, readingCount = 0, plannedCount = 0, droppedCount = 0, pausedCount = 0;
     let totalRating = 0, ratedCount = 0;
 

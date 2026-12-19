@@ -91,13 +91,23 @@
         <!-- Основная область -->
         <div id="app-container">
             <div class="top-bar">
-                <!-- Поиск с выпадающим списком -->
+                <div class="top-bar-spacer"></div>
+
+                <!-- Поиск: кнопка разворачивается в поле, снизу — история/результаты -->
                 <div class="search-container" id="search-container">
-                    <input type="text" id="search-input" placeholder="Поиск книг или авторов..." oninput="handleGlobalSearch(this.value)" onfocus="handleGlobalSearch(this.value)" autocomplete="off">
+                    <button class="icon-btn" id="search-open-btn" onclick="toggleSearchField(event)" title="Поиск" aria-label="Поиск" aria-expanded="false">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="11" cy="11" r="8"></circle>
+                            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                        </svg>
+                    </button>
+                    <div class="search-field-wrap" id="search-field-wrap">
+                        <input type="text" id="search-input" placeholder="Что ищем?" autocomplete="off"
+                               oninput="handleSearchInput(this.value)" onkeydown="handleSearchKeydown(event)">
+                    </div>
                     <div class="search-results-dropdown" id="search-results-dropdown"></div>
                 </div>
 
-                <!-- Кнопки справа -->
                 <button class="icon-btn" id="top-back-btn" onclick="goBack()" title="Назад" style="display: none;">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <line x1="19" y1="12" x2="5" y2="12"></line>

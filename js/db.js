@@ -11,9 +11,12 @@ const SHELVES_PER_CABINET = 4;
 const SLOTS_PER_SHELF = 7;
 const TOTAL_SLOTS = SHELVES_PER_CABINET * SLOTS_PER_SHELF; // 28
 
-const LEGACY_STORAGE_KEY = 'readingDiaryData_v7';
-const MIGRATION_KEY = 'migrated_v1';
 const EMERGENCY_BACKUP_KEY = 'emergency_backup_v1';
+// Ключ в meta: к какому аккаунту привязана локальная база. Нужен, чтобы данные
+// прошлого пользователя не попали в облако нового при неявной смене аккаунта.
+const LOCAL_DB_USER_KEY = 'localDbUserId';
+// Ключ в meta: дефолтный список «Хочу купить» уже создавался/проверялся.
+const WISHLISTS_INIT_KEY = 'wishlistsInitialized_v1';
 
 // Детерминированный id дефолтного списка «Хочу купить». Фиксированный id нужен,
 // чтобы у одного пользователя не появлялись две копии списка: локально созданный
@@ -324,8 +327,26 @@ async function replaceAllData(data) {
         ...b,
         id: b.id || generateUUID(),
         createdAt: b.createdAt || now,
-        updatedAt: b.updatedAt || b.createdAt || now
+        // Импорт считаем «свежим»: иначе при следующей синхронизации более новые
+        // облачные записи перезапишут импортированные (особенно офлайн-импорт).
+        updatedAt: now
     }));
+    // Нормализуем шкаф и слот: неизвестный cabinet или конфликтующие slot иначе
+    // «теряют» книгу из интерфейса (state.library её не покажет).
+    const usedSlots = {};
+    for (const b of books) {
+        if (!CABINETS.includes(b.cabinet)) b.cabinet = 'reading';
+        if (!usedSlots[b.cabinet]) usedSlots[b.cabinet] = new Set();
+        const slotNum = Number(b.slot);
+        if (!Number.isInteger(slotNum) || slotNum < 0 || usedSlots[b.cabinet].has(slotNum)) {
+            let free = 0;
+            while (usedSlots[b.cabinet].has(free)) free++;
+            b.slot = free;
+        } else {
+            b.slot = slotNum;
+        }
+        usedSlots[b.cabinet].add(b.slot);
+    }
     const rawCalendar = Array.isArray(data.calendarRecords) ? data.calendarRecords : (Array.isArray(data.calendar) ? data.calendar : []);
     // Коллекции и списки тоже нормализуем: запись без id валит bulkPut по keyPath 'id',
     // и импорт откатывался целиком (частая ситуация на старых бэкапах).
@@ -336,7 +357,7 @@ async function replaceAllData(data) {
             id: c.id || generateUUID(),
             name: c.name || '',
             books: Array.isArray(c.books) ? c.books : [],
-            updatedAt: c.updatedAt || now
+            updatedAt: now
         }));
     const wishlists = (Array.isArray(data.wishlists) ? data.wishlists : [])
         .filter(w => w && typeof w === 'object')
@@ -346,7 +367,7 @@ async function replaceAllData(data) {
             name: w.name || '',
             books: Array.isArray(w.books) ? w.books : [],
             completed: Array.isArray(w.completed) ? w.completed : [],
-            updatedAt: w.updatedAt || now
+            updatedAt: now
         }));
 
     // Миграция календаря в формат с привязкой к id книги
@@ -375,19 +396,18 @@ async function replaceAllData(data) {
                 id: r.id || generateUUID(),
                 bookTitle: r.bookTitle || '',
                 bookId: r.bookId || (r.bookTitle ? (bookByTitle.get(r.bookTitle) || '') : ''),
-                updatedAt: r.updatedAt || now,
+                updatedAt: now,
                 deleted: !!r.deleted
             }));
     }
 
-    await db.transaction('rw', [db.books, db.calendar, db.collections, db.wishlists, db.meta], async () => {
+    await db.transaction('rw', [db.books, db.calendar, db.collections, db.wishlists], async () => {
         await db.books.clear(); await db.calendar.clear();
         await db.collections.clear(); await db.wishlists.clear();
         if (books.length) await db.books.bulkPut(books);
         if (normalizedCalendar.length) await db.calendar.bulkPut(normalizedCalendar);
         if (collections.length) await db.collections.bulkPut(collections);
         if (wishlists.length) await db.wishlists.bulkPut(wishlists);
-        await db.meta.put({ key: MIGRATION_KEY, value: true, at: Date.now() });
     });
 }
 
@@ -418,18 +438,42 @@ async function initDb() {
     try { await runLinksMigrationOnce(); fetchDbBooks().catch(() => {}); } catch (err) {}
 }
 
-// Гарантирует наличие дефолтного списка «Хочу купить», только если у пользователя
-// вообще нет списков. Вызывается ПОСЛЕ синхронизации (и локально, и в облаке пусто).
-async function ensureDefaultWishlist() {
-    const count = await db.wishlists.filter(w => !w.deleted).count();
-    if (count > 0) return;
-    const existing = await db.wishlists.get(DEFAULT_WISHLIST_ID);
-    if (existing) {
-        // Ранее помеченный удалённым дефолтный список — восстанавливаем.
-        await db.wishlists.update(DEFAULT_WISHLIST_ID, { deleted: false, updatedAt: Date.now() });
+// Гарантирует наличие дефолтного списка «Хочу купить». Вызывается ПОСЛЕ синхронизации.
+// Дефолтный список создаём только один раз за жизнь аккаунта и только если списков
+// ещё не было (ни локально, ни в облаке, включая tombstone-записи). Удалённый
+// пользователем список повторно не навязываем.
+async function ensureDefaultWishlist(remoteHasAny = false) {
+    const initialized = await db.meta.get(WISHLISTS_INIT_KEY);
+    if (initialized) return;
+    const anyLocal = await db.wishlists.count();
+    if (anyLocal > 0 || remoteHasAny) {
+        await db.meta.put({ key: WISHLISTS_INIT_KEY, value: true, at: Date.now() });
         return;
     }
     await db.wishlists.add({ id: DEFAULT_WISHLIST_ID, name: 'Хочу купить', books: [], completed: [], updatedAt: Date.now() });
+    await db.meta.put({ key: WISHLISTS_INIT_KEY, value: true, at: Date.now() });
+}
+
+// Привязывает локальную базу к аккаунту. Если база принадлежала другому
+// пользователю (неявная смена аккаунта без «Выхода»), данные очищаются, чтобы
+// они не были выгружены в облако нового аккаунта.
+async function ensureLocalDbForUser(userId) {
+    if (!userId) return;
+    let stored = null;
+    try {
+        const rec = await db.meta.get(LOCAL_DB_USER_KEY);
+        stored = rec ? rec.value : null;
+    } catch (e) { stored = null; }
+    if (stored && stored !== userId) {
+        await db.transaction('rw', [db.books, db.calendar, db.collections, db.wishlists, db.meta], async () => {
+            await db.books.clear(); await db.calendar.clear();
+            await db.collections.clear(); await db.wishlists.clear();
+            await db.meta.clear();
+        });
+        resetDbBooksCache();
+        console.warn('[DB] Локальная база принадлежала другому аккаунту — очищена.');
+    }
+    await db.meta.put({ key: LOCAL_DB_USER_KEY, value: userId, at: Date.now() });
 }
 
 // Миграция привязки выполняется один раз за всё время жизни базы:
