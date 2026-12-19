@@ -67,7 +67,10 @@ async function deleteCollection(colId) {
     if (!col) return;
     if (!await showConfirm('Удалить коллекцию', `Удалить коллекцию «${col.name}»?`)) return;
     try {
-        await db.collections.delete(colId);
+        // Мягкое удаление (tombstone): офлайн-удаление не «воскреснет» после синхронизации.
+        await deleteCollectionRecord(colId);
+        // Удаляем и из облака сразу, если есть сеть.
+        if (typeof deleteCollectionFromCloud === 'function') await deleteCollectionFromCloud(colId);
         await syncCollectionsFromDb(); await renderCollections();
         if (typeof syncAll === 'function') syncAll();
     } catch (err) { showToast('Не удалось удалить: ' + err.message, 'error'); }

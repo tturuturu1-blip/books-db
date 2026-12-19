@@ -5,7 +5,7 @@
 // и другие cross-origin запросы всегда идут в сеть.
 // ============================================================
 
-const CACHE_NAME = 'knibum-shell-v1';
+const CACHE_NAME = 'knibum-shell-v6';
 
 // Ресурсы оболочки приложения (должны открываться без сети).
 const SHELL_ASSETS = [
@@ -46,10 +46,14 @@ const SHELL_ASSETS = [
 ];
 
 // Установка: кладём оболочку в кэш и сразу активируем новую версию.
+// Каждый ресурс кэшируем отдельно: если один файл недоступен, установка
+// service worker не падает целиком и офлайн-режим всё равно включается.
 self.addEventListener('install', (event) => {
     event.waitUntil(
         caches.open(CACHE_NAME)
-            .then((cache) => cache.addAll(SHELL_ASSETS))
+            .then((cache) => Promise.all(
+                SHELL_ASSETS.map((url) => cache.add(url).catch(() => {}))
+            ))
             .then(() => self.skipWaiting())
     );
 });

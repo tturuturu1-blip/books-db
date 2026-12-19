@@ -6,6 +6,7 @@ let _activeDetailsTab = 'impressions';
 let _editingCharacterIndex = null;
 let _editingQuoteIndex = null;
 let _editingTermIndex = null;
+let _starRatingBound = false;
 
 async function openDetails(category, index, customBook = null, source = 'library') {
     let book, detailTarget;
@@ -371,6 +372,9 @@ function toggleFormatOption(el, value) {
 }
 
 function initStarRating() {
+    // Защита от повторного навешивания (initAppAfterAuth вызывается при каждом входе).
+    if (_starRatingBound) return;
+    _starRatingBound = true;
     document.querySelectorAll('#star-rating .star').forEach(star => {
         star.addEventListener('click', (e) => {
             if (!state.isEditingDetails) return;

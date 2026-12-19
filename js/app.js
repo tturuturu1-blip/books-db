@@ -137,7 +137,8 @@ async function initAppAfterAuth() {
     try { await initDb(); } catch (e) { console.error('Ошибка инициализации БД:', e); }
     try { await syncAllFromDb(); } catch (e) { console.error('Ошибка загрузки данных:', e); }
     
-    if (typeof syncAll === 'function') syncAll(); 
+    // Синхронизация с облаком выполняется вызывающей стороной (onAuthSuccess)
+    // и ожидается до показа интерфейса — здесь её не запускаем.
     if (typeof fetchDbBooks === 'function') fetchDbBooks().catch(() => {});
 
     if (typeof initPatternsGrid === 'function') initPatternsGrid();
@@ -150,13 +151,15 @@ async function initAppAfterAuth() {
     if (gridBtn) gridBtn.classList.toggle('active', state.libraryViewMode === 'grid');
 
     await renderLibrary();
-    await navigateTo('library');
+    await navigateTo('home');
 
     // Глобальные обработчики навешиваем только один раз,
     // иначе при повторном входе (после выхода) они дублируются.
     if (!_globalListenersBound) {
         _globalListenersBound = true;
         document.addEventListener('click', handleGlobalClick);
+        document.addEventListener('click', handleModalBackdrop);
+        document.addEventListener('keydown', handleGlobalKeydown);
         window.addEventListener('scroll', handleGlobalScroll, true);
 
         document.addEventListener('visibilitychange', async () => {
@@ -170,16 +173,113 @@ async function initAppAfterAuth() {
 }
 
 function resetAppState() {
+    state.currentPage = 'home';
     state.library = { reading: [], read: [], planned: [], paused: [], dropped: [] };
     state.calendar = {}; state.collections = []; state.wishlist = [];
-    document.getElementById('page-library').classList.add('active');
+    state.isEditingDetails = false;
+    state.detailsOrigin = 'home';
+    state.editContext.detailTarget = null;
+    // Сбрасываем кэши авторов/жанров/тегов, чтобы при смене аккаунта
+    // не показывались данные предыдущего пользователя.
+    invalidateAuthorCache(); invalidateGenreCache(); invalidateTagsCache();
+    document.querySelectorAll('.page-content').forEach(el => el.classList.remove('active'));
+    document.getElementById('page-home').classList.add('active');
+}
+
+// ============================================================
+// ГЛАВНАЯ СТРАНИЦА
+// ============================================================
+async function renderHome() {
+    // --- Профиль ---
+    const emailEl = document.getElementById('home-user-email');
+    if (emailEl) emailEl.textContent = (typeof currentUser !== 'undefined' && currentUser && currentUser.email) ? currentUser.email : '';
+    const nickInput = document.getElementById('home-nickname');
+    if (nickInput && document.activeElement !== nickInput) nickInput.value = localStorage.getItem('nickname') || '';
+    const avatarImg = document.getElementById('home-avatar-img');
+    if (avatarImg) avatarImg.src = localStorage.getItem('avatar') || 'assets/avatar.png';
+
+    // --- Читаю сейчас (компактно, до 4 книг) ---
+    const rnContainer = document.getElementById('home-reading-now');
+    if (rnContainer) {
+        const books = state.library.reading.filter(Boolean).slice(0, 4);
+        rnContainer.innerHTML = books.length ? `<div class="home-books-row">${books.map(book => {
+            const slotIndex = state.library.reading.indexOf(book);
+            const coverHtml = book.cover
+                ? `<img src="${escapeHtml(book.cover)}" alt="" loading="lazy">`
+                : `<div class="home-cover-fallback" style="background-color:${escapeHtml(book.color || '#eee')}; color:${getContrastTextColor(book.color)};">${escapeHtml(book.title || '')}</div>`;
+            return `<div class="home-book-item" onclick="openDetailsFromReadingNow(${slotIndex})">${coverHtml}<div class="home-book-title">${escapeHtml(book.title || '')}</div></div>`;
+        }).join('')}</div>` : '<div class="home-empty">Вы сейчас ничего не читаете.</div>';
+    }
+
+    // --- Коллекции ---
+    const colContainer = document.getElementById('home-collections');
+    if (colContainer) {
+        colContainer.innerHTML = state.collections.length ? state.collections.slice(0, 5).map(col => {
+            const count = Array.isArray(col.books) ? col.books.length : 0;
+            return `<div class="home-list-row"><span class="home-list-name">${escapeHtml(col.name)}</span><span class="home-list-count">${count}</span></div>`;
+        }).join('') : '<div class="home-empty">У вас пока нет коллекций.</div>';
+    }
+
+    // --- Списки желаний ---
+    const wlContainer = document.getElementById('home-wishlist');
+    if (wlContainer) {
+        wlContainer.innerHTML = state.wishlist.length ? state.wishlist.slice(0, 5).map(list => {
+            const count = (Array.isArray(list.books) ? list.books.length : 0) + (Array.isArray(list.completed) ? list.completed.length : 0);
+            return `<div class="home-list-row"><span class="home-list-name">${escapeHtml(list.name)}</span><span class="home-list-count">${count}</span></div>`;
+        }).join('') : '<div class="home-empty">У вас пока нет списков желаний.</div>';
+    }
+
+    // --- Рекомендации ---
+    const recContainer = document.getElementById('home-recommendations');
+    if (recContainer) {
+        const recs = (typeof getUnreadRecommendations === 'function') ? getUnreadRecommendations(4) : [];
+        recContainer.innerHTML = recs.length ? recs.map(rec => `
+            <div class="home-rec-row">
+                <span class="home-rec-spine" style="background:${escapeHtml(rec.color)};"></span>
+                <div style="min-width:0;">
+                    <div class="home-list-name">${escapeHtml(rec.title)}</div>
+                    <div class="home-rec-author">${escapeHtml(rec.author)}</div>
+                </div>
+            </div>`).join('') : '<div class="home-empty">Все рекомендации уже прочитаны.</div>';
+    }
+}
+
+// Сохраняет никнейм (localStorage + облако через syncSettings).
+function saveNickname() {
+    const el = document.getElementById('home-nickname');
+    if (!el) return;
+    const nickname = el.value.trim().slice(0, 40);
+    el.value = nickname;
+    localStorage.setItem('nickname', nickname);
+    localStorage.setItem('nicknameUpdatedAt', Date.now());
+    if (typeof syncSettings === 'function' && typeof currentUser !== 'undefined' && currentUser) syncSettings(currentUser.id);
+    if (typeof showToast === 'function') showToast('Никнейм сохранён', 'success');
+}
+
+// Загружает аватар: сжимает через compressImage и сохраняет (localStorage + облако).
+async function handleHomeAvatarUpload(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    try {
+        const dataUrl = await compressImage(file, 256, 0.8);
+        localStorage.setItem('avatar', dataUrl);
+        localStorage.setItem('avatarUpdatedAt', Date.now());
+        const img = document.getElementById('home-avatar-img');
+        if (img) img.src = dataUrl;
+        if (typeof syncSettings === 'function' && typeof currentUser !== 'undefined' && currentUser) syncSettings(currentUser.id);
+        if (typeof showToast === 'function') showToast('Аватар обновлён', 'success');
+    } catch (err) {
+        if (typeof showToast === 'function') showToast('Ошибка загрузки аватара', 'error');
+    }
+    event.target.value = '';
 }
 
 // Перерисовывает активную страницу (кроме библиотеки) после фонового обновления данных,
 // чтобы на экране не оставались устаревшие данные.
 async function refreshActivePage() {
     const page = state.currentPage;
-    if (page === 'reading-now' && typeof renderReadingNow === 'function') await renderReadingNow();
+    if (page === 'home' && typeof renderHome === 'function') await renderHome();
+    else if (page === 'reading-now' && typeof renderReadingNow === 'function') await renderReadingNow();
     else if (page === 'calendar' && typeof renderCalendar === 'function') await renderCalendar();
     else if (page === 'stats' && typeof renderStats === 'function') await renderStats();
     else if (page === 'collections' && typeof renderCollections === 'function') await renderCollections();
@@ -214,12 +314,51 @@ function handleGlobalScroll(e) {
     closeAllCustomDropdowns();
 }
 
-function toggleSidebar() {
-    document.getElementById('sidebar').classList.toggle('open');
-    document.getElementById('overlay').classList.toggle('active');
+// Закрытие модальных окон кликом по фону (оверлею) и по клавише Esc.
+const _MODAL_CLOSERS = {
+    'goal-modal': () => closeGoalModal(),
+    'actions-modal': () => closeActionsModal(),
+    'custom-confirm-modal': () => resolveConfirm(false),
+    'calendar-modal': () => closeCalendarModal(),
+    'progress-modal': () => closeProgressModal(),
+    'move-date-modal': () => closeMoveDateModal(),
+    'add-impression-modal': () => closeAddImpressionModal(),
+    'add-quote-modal': () => closeAddQuoteModal(),
+    'character-modal': () => closeCharacterModal(),
+    'quote-modal': () => closeQuoteModal(),
+    'term-modal': () => closeTermModal(),
+    'edit-list-name-modal': () => closeEditListNameModal(),
+    'book-modal': () => closeBookModal(),
+    'wishlist-book-modal': () => closeWishlistBookModal(),
+    'move-to-list-modal': () => { document.getElementById('move-to-list-modal').style.display = 'none'; },
+    'move-cabinet-modal': () => closeMoveCabinetModal(),
+    'shelf-move-modal': () => closeShelfMoveModal(),
+    'collection-modal': () => closeCollectionModal(),
+    'forgot-password-modal': () => { document.getElementById('forgot-password-modal').style.display = 'none'; }
+};
+
+function _closeModalById(id) {
+    const closer = _MODAL_CLOSERS[id];
+    if (closer) { closer(); return; }
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
 }
 
-const PAGE_INDEX_MAP = { 'library': 0, 'reading-now': 1, 'calendar': 2, 'stats': 3, 'collections': 4, 'wishlist': 5, 'recommendations': 6 };
+function handleModalBackdrop(e) {
+    // Закрываем только при клике по самому оверлею, а не по его содержимому.
+    if (e.target && e.target.classList && e.target.classList.contains('modal-overlay')) {
+        _closeModalById(e.target.id);
+    }
+}
+
+function handleGlobalKeydown(e) {
+    if (e.key !== 'Escape') return;
+    const open = Array.from(document.querySelectorAll('.modal-overlay'))
+        .filter(el => el.style.display && el.style.display !== 'none');
+    if (open.length) _closeModalById(open[open.length - 1].id);
+}
+
+const PAGE_INDEX_MAP = { 'home': 0, 'library': 1, 'reading-now': 2, 'calendar': 3, 'stats': 4, 'collections': 5, 'wishlist': 6, 'recommendations': 7 };
 
 async function navigateTo(pageId) {
     state.currentPage = pageId;
@@ -231,13 +370,9 @@ async function navigateTo(pageId) {
     document.querySelectorAll('.page-content').forEach(el => el.classList.remove('active'));
     const pageEl = document.getElementById('page-' + pageId);
     if (pageEl) pageEl.classList.add('active');
-    document.querySelectorAll('.menu-item').forEach(el => el.classList.remove('active'));
-    
-    const menuItems = Array.from(document.querySelectorAll('.menu-item'));
-    const idx = PAGE_INDEX_MAP[pageId];
-    if (idx !== undefined && menuItems[idx]) menuItems[idx].classList.add('active');
+    // Подсветка активного пункта навигации по data-page.
+    document.querySelectorAll('#main-nav .nav-item[data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === pageId));
 
-    if (document.getElementById('sidebar').classList.contains('open')) toggleSidebar();
     document.getElementById('context-menu').classList.remove('show');
     document.getElementById('wishlist-context-menu').classList.remove('show');
     closeAllCustomDropdowns();
@@ -253,6 +388,7 @@ async function navigateTo(pageId) {
         topBackBtn.style.display = 'none'; topActionBtn.style.display = 'none';
     }
 
+    if (pageId === 'home' && typeof renderHome === 'function') await renderHome();
     if (pageId === 'reading-now' && typeof renderReadingNow === 'function') await renderReadingNow();
     if (pageId === 'calendar' && typeof renderCalendar === 'function') await renderCalendar();
     if (pageId === 'stats' && typeof renderStats === 'function') await renderStats();
@@ -327,6 +463,38 @@ function toggleTheme() {
 function updateThemeBtn(isDark) {
     const btn = document.getElementById('theme-toggle-btn');
     if (btn) btn.textContent = isDark ? '☀️ Светлая тема' : '🌙 Тёмная тема';
+}
+
+// Модалка «Дополнительные действия» (тема, экспорт/импорт, выход).
+function openActionsModal() {
+    document.getElementById('actions-modal').style.display = 'flex';
+}
+function closeActionsModal() {
+    document.getElementById('actions-modal').style.display = 'none';
+}
+
+// Кнопка «Добавить» в панели навигации. В итерации 10 станет меню выбора
+// (книга / цитата / впечатление / прогресс).
+function handleNavAdd() {
+    if (typeof openAddBookFromGrid === 'function') openAddBookFromGrid('reading');
+}
+
+// Экран загрузки: показывается, пока данные аккаунта не подгружены,
+// чтобы не мелькали данные предыдущего пользователя.
+function showLoadingScreen() {
+    const el = document.getElementById('loading-screen');
+    if (el) el.style.display = 'flex';
+}
+function hideLoadingScreen() {
+    const el = document.getElementById('loading-screen');
+    if (el) el.style.display = 'none';
+}
+
+// Выход из модалки «Дополнительные действия»: сначала закрываем её,
+// чтобы окно подтверждения не оказалось под ней.
+function logoutFromActions() {
+    closeActionsModal();
+    if (typeof handleLogout === 'function') handleLogout();
 }
 
 function openGoalModal() {
@@ -437,7 +605,9 @@ async function importData(event) {
             await replaceAllData(data);
             await syncAllFromDb();
             await renderLibrary();
-            await navigateTo(state.currentPage || 'library');
+            // Карточку книги после импорта восстановить нельзя — уходим на исходную страницу.
+            const target = state.currentPage === 'details' ? (state.detailsOrigin || 'library') : (state.currentPage || 'library');
+            await navigateTo(target);
             if (typeof syncAll === 'function') syncAll();
             if (typeof showToast === 'function') showToast('Импорт завершён', 'success');
         } catch (err) { if (typeof showToast === 'function') showToast('Ошибка импорта', 'error'); }
@@ -451,6 +621,9 @@ async function importData(event) {
 // и повторной записи в историю не происходит.
 window.addEventListener('popstate', (e) => {
     let page = (e.state && e.state.page) || location.hash.replace(/^#\//, '') || 'library';
+    // Карточка книги не входит в PAGE_INDEX_MAP и не может быть восстановлена
+    // без данных книги — возвращаем на страницу, откуда её открыли.
+    if (page === 'details') page = state.detailsOrigin || 'library';
     if (!(page in PAGE_INDEX_MAP)) page = 'library';
     if (page !== state.currentPage) navigateTo(page);
 });

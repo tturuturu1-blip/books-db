@@ -192,9 +192,14 @@ function _renderFormatsChart(readBooks) {
 }
 
 function _renderEmptyChart(canvas, message) {
+    // До первого layout размеры canvas могут быть 0 — берём размеры из CSS.
+    const w = canvas.clientWidth || canvas.width || 300;
+    const h = canvas.clientHeight || canvas.height || 150;
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
     const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#aaa'; ctx.font = '14px Montserrat, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(message, canvas.width / 2, canvas.height / 2);
+    ctx.fillText(message, w / 2, h / 2);
 }

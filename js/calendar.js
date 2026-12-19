@@ -178,7 +178,11 @@ async function handleCalendarEntryAction(action, bookId) {
 
     if (action === 'details' && typeof openDetails === 'function') {
         closeCalendarModal();
-        await openDetails(book.cabinet, book.slot);
+        // Открываем по внутреннему id книги: slot — это позиция в БД,
+        // и он может не совпадать с индексом в state.library.
+        const found = findBookByIdLocal(book.id);
+        if (found) await openDetails(found.category, found.index);
+        else await openDetails(book.cabinet, book.slot);
     } else if (action === 'progress') {
         openProgressModal(bookId);
     } else if (action === 'move') {

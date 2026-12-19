@@ -162,24 +162,26 @@ function renderShelvesView() {
         openContextMenu(e, bookDiv.dataset.cabinet, parseInt(bookDiv.dataset.slot));
     };
 
-    container.addEventListener('dragstart', (e) => {
+    // Обработчики drag&drop назначаем через свойства (а не addEventListener),
+    // чтобы при каждой перерисовке они заменялись, а не накапливались.
+    container.ondragstart = (e) => {
         const bookDiv = e.target.closest('.book');
         if (!bookDiv || bookDiv.classList.contains('empty')) return;
         draggedItem = { cabinet: bookDiv.dataset.cabinet, slot: parseInt(bookDiv.dataset.slot) };
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', '');
-    });
+    };
 
-    container.addEventListener('dragover', (e) => {
+    container.ondragover = (e) => {
         if (e.target.closest('.book')) e.preventDefault();
-    });
+    };
 
-    container.addEventListener('drop', (e) => {
+    container.ondrop = (e) => {
         const bookDiv = e.target.closest('.book');
         if (!bookDiv) return;
         e.preventDefault();
         handleDrop(e, bookDiv.dataset.cabinet, parseInt(bookDiv.dataset.slot));
-    });
+    };
 }
 
 // ============================================================
@@ -316,7 +318,8 @@ async function performShelfMove() {
 
     try {
         const targetBooks = await db.books.where('cabinet').equals(targetCabinet).toArray();
-        const usedSlots = new Set(targetBooks.map(b => b.slot));
+        // Не учитываем tombstone-записи: их слоты фактически свободны.
+        const usedSlots = new Set(targetBooks.filter(b => !b.deleted).map(b => b.slot));
         const freeSlots = [];
         let s = 0;
         while (freeSlots.length < ids.length) {
@@ -346,10 +349,10 @@ async function performShelfDelete() {
     if (!await showConfirm('Удалить книги', `Удалить выбранные книги (${ids.length}) навсегда?`)) return;
 
     try {
-        await db.transaction('rw', db.books, async () => {
-            for (const id of ids) await db.books.delete(id);
-        });
-        // Удаляем и из облака, иначе синхронизация вернёт книги обратно
+        // Мягкое удаление (tombstone), как и при одиночном удалении: если офлайн,
+        // синхронизация удалит книги из облака позже, и они не «воскреснут».
+        for (const id of ids) await deleteBookRecord(id);
+        // Удаляем и из облака сразу, если есть сеть
         if (typeof deleteBookFromCloud === 'function') {
             for (const id of ids) await deleteBookFromCloud(id);
         }
@@ -933,16 +936,21 @@ const RECOMMENDATION_DB = [
     { title: 'Три товарища', author: 'Эрих Мария Ремарк', color: '#3a3f4d' }
 ];
 
+// Возвращает рекомендации, которых ещё нет в библиотеке. Общий helper для
+// страницы «Рекомендации» и панели «Рекомендации» на главной странице.
+function getUnreadRecommendations(limit = 5) {
+    const readTitles = new Set();
+    ['read', 'planned', 'dropped', 'reading'].forEach(cab => {
+        (state.library[cab] || []).forEach(b => { if (b && b.title) readTitles.add(b.title.toLowerCase()); });
+    });
+    const recSource = (typeof RECOMMENDATION_DB !== 'undefined') ? RECOMMENDATION_DB : [];
+    return recSource.filter(b => !readTitles.has(b.title.toLowerCase())).slice(0, limit);
+}
+
 async function renderRecommendations() {
     const container = document.getElementById('recommendations-container');
     container.innerHTML = '';
-    const readTitles = new Set();
-    state.library.read.forEach(b => { if (b) readTitles.add(b.title.toLowerCase()); });
-    state.library.planned.forEach(b => { if (b) readTitles.add(b.title.toLowerCase()); });
-    state.library.dropped.forEach(b => { if (b) readTitles.add(b.title.toLowerCase()); });
-    state.library.reading.forEach(b => { if (b) readTitles.add(b.title.toLowerCase()); });
-
-    const recs = RECOMMENDATION_DB.filter(b => !readTitles.has(b.title.toLowerCase())).slice(0, 5);
+    const recs = getUnreadRecommendations(5);
     if (recs.length === 0) {
         container.innerHTML = '<p class="text-center">Вы прочитали всё, что у нас есть в базе!</p>';
         return;

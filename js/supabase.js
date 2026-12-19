@@ -10,6 +10,13 @@ const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 let currentUser = null;
 
+// id предыдущего пользователя — чтобы при смене аккаунта принудительно
+// подтянуть профиль/настройки нового пользователя из облака.
+let _lastUserId = null;
+
+// Флаг: идёт переход в приложение после входа (защита от повторного запуска).
+let _authTransitionInProgress = false;
+
 // ============================================================
 // ИНИЦИАЛИЗАЦИЯ (вызывается один раз при загрузке страницы)
 // ============================================================
@@ -26,9 +33,11 @@ function initAuth() {
         } else if (event === 'TOKEN_REFRESHED') {
             currentUser = session?.user || null;
         } else if (event === 'SIGNED_IN') {
-            // Если пользователь вошел в другой вкладке, обновляем данные
+            // Если пользователь вошел в другой вкладке, обновляем данные.
+            // Переход откладываем: вызовы Supabase внутри колбэка onAuthStateChange
+            // могут привести к взаимной блокировке (промис авторизации не разрешается).
             if (currentUser?.id !== session?.user?.id && session?.user) {
-                onAuthSuccess(session);
+                setTimeout(() => { onAuthSuccess(session); }, 0);
             }
         }
     });
@@ -158,24 +167,58 @@ async function onAuthSuccess(session) {
     if (!session || !session.user) return;
     // Не запускаем повторную инициализацию для того же пользователя
     if (currentUser && currentUser.id === session.user.id) return;
+    // Защита от параллельного запуска (прямой вызов из handleAuth + событие onAuthStateChange)
+    if (_authTransitionInProgress) return;
+    _authTransitionInProgress = true;
+
     currentUser = session.user;
     console.log(`[Auth] Успешный вход: ${currentUser.email}`);
 
-    // Сбрасываем состояние перед загрузкой новых данных (правка 2)
+    // Сбрасываем состояние и скрываем экран входа. Основной интерфейс
+    // НЕ показываем до полной загрузки и синхронизации данных аккаунта.
     if (typeof resetAppState === 'function') resetAppState();
-    
-    document.getElementById('auth-screen').style.display = 'none';
-    document.getElementById('main-app').style.display = 'flex';
-    
-    const emailElement = document.getElementById('sidebar-user-email');
-    if (emailElement && currentUser) {
-        emailElement.textContent = currentUser.email;
-    }
 
-    showToast('С возвращением!', 'success');
-    
-    if (typeof initAppAfterAuth === 'function') {
-        await initAppAfterAuth();
+    // При смене пользователя сбрасываем отметки времени профиля/настроек,
+    // чтобы syncSettings() гарантированно подтянул данные нового аккаунта
+    // (иначе срабатывает 5-секундная защита от перезаписи только что сохранённого).
+    if (_lastUserId && _lastUserId !== currentUser.id) {
+        ['nicknameUpdatedAt', 'avatarUpdatedAt', 'goalUpdatedAt', 'themeUpdatedAt']
+            .forEach(k => localStorage.removeItem(k));
+    }
+    _lastUserId = currentUser.id;
+
+    document.getElementById('auth-screen').style.display = 'none';
+    if (typeof showLoadingScreen === 'function') showLoadingScreen();
+
+    const loadingStartedAt = Date.now();
+    const MIN_LOADING_MS = 4000; // экран загрузки показываем минимум 4 секунды
+
+    try {
+        // 1. Инициализация локальной БД и первичный рендер.
+        if (typeof initAppAfterAuth === 'function') {
+            await initAppAfterAuth();
+        }
+        // 2. Полная синхронизация с облаком и перерисовка — до показа интерфейса,
+        //    чтобы книги и профиль текущего пользователя уже были на месте.
+        if (navigator.onLine && typeof syncAll === 'function') {
+            try { await syncAll(); } catch (e) { console.error('[Auth] Ошибка синхронизации:', e); }
+            try { if (typeof syncAllFromDb === 'function') await syncAllFromDb(); } catch (e) { console.error(e); }
+            try { if (typeof renderLibrary === 'function') await renderLibrary(); } catch (e) { console.error(e); }
+            try { if (typeof refreshActivePage === 'function') await refreshActivePage(); } catch (e) { console.error(e); }
+        }
+    } catch (err) {
+        console.error('[Auth] Ошибка инициализации приложения:', err);
+    } finally {
+        // Экран загрузки не скрываем, пока не прошло минимум 4 секунды.
+        const elapsed = Date.now() - loadingStartedAt;
+        if (elapsed < MIN_LOADING_MS) {
+            await new Promise(resolve => setTimeout(resolve, MIN_LOADING_MS - elapsed));
+        }
+        // Данные загружены — показываем приложение и убираем экран загрузки.
+        document.getElementById('main-app').style.display = 'flex';
+        if (typeof hideLoadingScreen === 'function') hideLoadingScreen();
+        if (typeof showToast === 'function') showToast('С возвращением!', 'success');
+        _authTransitionInProgress = false;
     }
 }
 
@@ -197,7 +240,8 @@ async function handleLogout(askConfirm = true) {
         
         // Сбрасываем состояние
         if (typeof resetAppState === 'function') resetAppState();
-        
+        if (typeof hideLoadingScreen === 'function') hideLoadingScreen();
+
         document.getElementById('main-app').style.display = 'none';
         document.getElementById('auth-screen').style.display = 'flex';
         document.getElementById('auth-password').value = '';

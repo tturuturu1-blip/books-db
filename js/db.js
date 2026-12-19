@@ -1,7 +1,7 @@
 // js/db.js
 // ============================================================
 // Слой данных: Dexie (IndexedDB), миграция из localStorage.
-// Версия 3: Нормализованный календарь (tombstone-удаление).
+// Версия 6: tombstone-удаление для книг, календаря, коллекций и списков желаний.
 // ============================================================
 
 const CABINETS = ['reading', 'read', 'planned', 'paused', 'dropped'];
@@ -75,15 +75,42 @@ db.version(4).stores({
     meta: 'key'
 });
 
+// ВЕРСИЯ 5 (Tombstone-удаление книг для корректной синхронизации)
+// Удалённая книга не стирается физически сразу, а помечается `deleted: true`.
+// Так синхронизация успевает удалить её из облака, и она не «воскресает»
+// при повторном скачивании (в т.ч. после офлайн-удаления).
+db.version(5).stores({
+    books: 'id, cabinet, slot, title, author, *genres, *tags, rating, startDate, endDate, createdAt, updatedAt, deleted',
+    calendar: 'id, date, bookId, bookTitle, updatedAt, deleted',
+    collections: 'id, name, updatedAt',
+    wishlists: 'id, name, updatedAt',
+    meta: 'key'
+});
+
+// ВЕРСИЯ 6 (Tombstone-удаление коллекций и списков желаний)
+// Позволяет корректно удалять коллекции/списки офлайн: запись помечается
+// `deleted: true`, синхронизация убирает её из облака, и только потом она
+// физически удаляется локально (иначе данные «воскресают» из Supabase).
+db.version(6).stores({
+    books: 'id, cabinet, slot, title, author, *genres, *tags, rating, startDate, endDate, createdAt, updatedAt, deleted',
+    calendar: 'id, date, bookId, bookTitle, updatedAt, deleted',
+    collections: 'id, name, updatedAt, deleted',
+    wishlists: 'id, name, updatedAt, deleted',
+    meta: 'key'
+});
+
 // ============================================================
 // КНИГИ (без изменений)
 // ============================================================
-async function getAllBooks() { return await db.books.toArray(); }
+async function getAllBooks() { return await db.books.filter(b => !b.deleted).toArray(); }
 async function getBooksByCabinet(cabinet) {
     const books = await db.books.where('cabinet').equals(cabinet).toArray();
-    return books.sort((a, b) => a.slot - b.slot);
+    return books.filter(b => !b.deleted).sort((a, b) => a.slot - b.slot);
 }
-async function getBookById(id) { return id ? await db.books.get(id) : null; }
+async function getBookById(id) {
+    const book = id ? await db.books.get(id) : null;
+    return (book && !book.deleted) ? book : null;
+}
 
 async function saveBookRecord(book) {
     if (!book) throw new Error('Нет данных для сохранения');
@@ -98,7 +125,12 @@ async function saveBookRecord(book) {
     return book.id;
 }
 
-async function deleteBookRecord(id) { await db.books.delete(id); }
+async function deleteBookRecord(id) {
+    if (!id) return;
+    // Мягкое удаление (tombstone): помечаем запись удалённой, чтобы синхронизация
+    // успела убрать её из облака. Физически запись удалит syncBooks().
+    await db.books.update(id, { deleted: true, updatedAt: Date.now() });
+}
 
 async function repairSlots(cabinet) {
     const books = await getBooksByCabinet(cabinet);
@@ -182,21 +214,29 @@ async function getAllCalendar() {
 // ============================================================
 // КОЛЛЕКЦИИ И WISHLIST
 // ============================================================
-async function getCollections() { return db.collections.toArray(); }
+async function getCollections() { return db.collections.filter(c => !c.deleted).toArray(); }
 async function saveCollection(collection) {
     collection.updatedAt = Date.now();
     if (collection.id) { await db.collections.update(collection.id, collection); return collection.id; }
     collection.id = generateUUID(); await db.collections.add(collection); return collection.id;
 }
-async function deleteCollection(id) { await db.collections.delete(id); }
+// Мягкое удаление коллекции (tombstone): синхронизация успеет убрать её из облака.
+async function deleteCollectionRecord(id) {
+    if (!id) return;
+    await db.collections.update(id, { deleted: true, updatedAt: Date.now() });
+}
 
-async function getWishlists() { return db.wishlists.toArray(); }
+async function getWishlists() { return db.wishlists.filter(w => !w.deleted).toArray(); }
 async function saveWishlist(wishlist) {
     wishlist.updatedAt = Date.now();
     if (wishlist.id) { await db.wishlists.update(wishlist.id, wishlist); return wishlist.id; }
     wishlist.id = generateUUID(); await db.wishlists.add(wishlist); return wishlist.id;
 }
-async function deleteWishlist(id) { await db.wishlists.delete(id); }
+// Мягкое удаление списка желаний (tombstone) — аналогично коллекциям.
+async function deleteWishlistRecord(id) {
+    if (!id) return;
+    await db.wishlists.update(id, { deleted: true, updatedAt: Date.now() });
+}
 
 // ============================================================
 // XLSX БАЗА И ЭКСПОРТ/ИМПОРТ
@@ -227,7 +267,7 @@ async function fetchDbBooks(forceReload = false) {
 
 async function dumpAllData() {
     const [books, calendarRecords, collections, wishlists] = await Promise.all([
-        db.books.toArray(), db.calendar.toArray(), db.collections.toArray(), db.wishlists.toArray()
+        db.books.filter(b => !b.deleted).toArray(), db.calendar.toArray(), db.collections.toArray(), db.wishlists.toArray()
     ]);
     return { version: 2, exportedAt: new Date().toISOString(), books, calendarRecords, collections, wishlists };
 }
@@ -248,6 +288,7 @@ async function replaceAllData(data) {
     if (calendarRecords.length > 0 && calendarRecords[0].books) {
         // Старый формат: { date, books: [titles] }
         for (const entry of calendarRecords) {
+            if (!entry || !entry.date || !Array.isArray(entry.books)) continue;
             for (const title of entry.books) {
                 normalizedCalendar.push({
                     id: generateUUID(), date: entry.date,
@@ -287,18 +328,27 @@ async function initDb() {
             await db.delete(); await db.open();
         } else { return; }
     }
-    try { await ensureDefaultWishlist(); await migrateLinksToIds(); fetchDbBooks().catch(() => {}); } catch (err) {}
+    try { await ensureDefaultWishlist(); await runLinksMigrationOnce(); fetchDbBooks().catch(() => {}); } catch (err) {}
 }
 
 async function ensureDefaultWishlist() {
-    const count = await db.wishlists.count();
+    const count = await db.wishlists.filter(w => !w.deleted).count();
     if (count === 0) await db.wishlists.add({ id: generateUUID(), name: 'Хочу купить', books: [], completed: [], updatedAt: Date.now() });
+}
+
+// Миграция привязки выполняется один раз за всё время жизни базы:
+// флаг хранится в meta, чтобы не перебирать календарь/коллекции при каждом входе.
+async function runLinksMigrationOnce() {
+    const done = await db.meta.get('linksMigrated_v1');
+    if (done) return;
+    await migrateLinksToIds();
+    await db.meta.put({ key: 'linksMigrated_v1', value: true, at: Date.now() });
 }
 
 // Одноразовая миграция: привязка календаря и коллекций к id книги.
 // Старые данные (по названию) сопоставляются с книгами по названию.
 async function migrateLinksToIds() {
-    const books = await db.books.toArray();
+    const books = (await db.books.toArray()).filter(b => !b.deleted);
     const byId = new Set();
     const idByTitle = new Map();
     books.forEach(b => {

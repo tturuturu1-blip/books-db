@@ -99,7 +99,10 @@ async function deleteWishlist(listId) {
     if (!list) return;
     if (!await showConfirm('Удалить список', `Удалить список «${list.name}»?`)) return;
     try {
-        await db.wishlists.delete(listId);
+        // Мягкое удаление (tombstone): офлайн-удаление не «воскреснет» после синхронизации.
+        await deleteWishlistRecord(listId);
+        // Удаляем и из облака сразу, если есть сеть.
+        if (typeof deleteWishlistFromCloud === 'function') await deleteWishlistFromCloud(listId);
         await syncWishlistFromDb();
         await renderWishlist();
         if (typeof syncAll === 'function') syncAll();
